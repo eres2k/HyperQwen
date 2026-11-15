@@ -167,9 +167,14 @@ qwen_vision_args() {
   # and counts their tokens but silently answers from placeholder embeddings.
   # vLLM profiles the encoder at the largest accepted image; that peak is deducted
   # from the KV pool. The 2,097,152-pixel cap limits it to 2048 image tokens.
+  # MM_IMAGES = images accepted per prompt, counting the whole chat history (a
+  # second image anywhere in it is a 400 at 1). The profiling peak above is set
+  # by tokens per image, not by this count: the encoder still runs one image per
+  # batch at a 2048-token budget, so raising it costs no startup VRAM.
   VISION_ARGS=(--language-model-only)
   if [ "${VISION:-0}" = 1 ]; then
-    VISION_ARGS=(--limit-mm-per-prompt '{"image":{"count":1}}'
+    [[ "${MM_IMAGES:-1}" =~ ^[1-9][0-9]?$ ]] || { echo "MM_IMAGES must be 1-99, got '${MM_IMAGES}'" >&2; exit 1; }
+    VISION_ARGS=(--limit-mm-per-prompt "{\"image\":{\"count\":${MM_IMAGES:-1}}}"
                  --mm-processor-kwargs '{"size":{"shortest_edge":65536,"longest_edge":2097152}}')
     if [ "${VISION_OFFLOAD:-1}" = 1 ]; then
       export VLLM_VISION_CPU_OFFLOAD_GB=${VLLM_VISION_CPU_OFFLOAD_GB:-1}
