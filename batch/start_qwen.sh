@@ -151,9 +151,9 @@ else
   GPU_UTIL=${GPU_UTIL:-0.94}
   KV_ARGS="--kv-cache-dtype fp8"
 fi
-# int8 activations: "int8" (default) or empty for W4A16; layers: regex on the
-# layer name, "mlp" (default: gate_up_proj + down_proj) or "gate_up"
-INT8_ACT=${INT8_ACT-int8}
+# int8 activations: off. vLLM 0.34 removed Marlin's 8-bit activation path (#65542), so
+# batch mode runs W4A16 (it was "int8" on 0.33 and earlier; launcher_common.sh refuses it now).
+INT8_ACT=${INT8_ACT-}
 INT8_LAYERS=${INT8_LAYERS-mlp}
 
 # Prefix caching (PREFIX_CACHE=1, the default; 0 turns it off; qwen_prefix_cache passes the

@@ -118,9 +118,11 @@ resolve_bind_host() {
 # if, not && lists: alternative.sh runs under set -e, and a function whose last
 # && list fails returns 1 and stops the launcher.
 qwen_int8_exports() {
+  # vLLM 0.34 removed Marlin's 8-bit activation path (#65542, "rely on Humming"), and with it
+  # VLLM_MARLIN_INPUT_DTYPE: an INT8_ACT launch would otherwise run W4A16 while reporting W4A8.
   if [ -n "$1" ]; then
-    export VLLM_MARLIN_INPUT_DTYPE=$1
-    if [ -n "$2" ]; then export VLLM_MARLIN_INT8_INCLUDE_RE=$2; fi
+    echo "[start_qwen] INT8_ACT=$1 is not available on vLLM 0.34 (Marlin W4A8 was removed upstream, #65542). Unset INT8_ACT." >&2
+    exit 2
   fi
 }
 
@@ -146,7 +148,7 @@ QWEN_BOOL_KNOBS="KVARN_DBG_LAYERS KVARN_FAST_FLUSH KVARN_FP16_DEQUANT KVARN_FUSE
   VLLM_DFLASH2_GRAPH_BOTH VLLM_DFLASH2_LOOKUP VLLM_DFLASH2_LOOKUP_ADAPTIVE VLLM_DRAFT_TOPK_TOPP \
   VLLM_EMBED_UVA VLLM_FLASHINFER_NATIVE_SPEC_GRAPHS VLLM_FLASHINFER_SM75 VLLM_GDN_SM75 \
   VLLM_INT4_MQ_3D VLLM_INT4_MQ_3D_DEBUG VLLM_MAMBA_ALIGN_KEEP_CHECKPOINTS \
-  VLLM_MARLIN_TUNE VLLM_SPEC_ATTN_DEBUG VLLM_SPEC_DECODE_ATTN VLLM_TERMINAL_PROGRESS FA2_FP8KV"
+  VLLM_SPEC_ATTN_DEBUG VLLM_SPEC_DECODE_ATTN VLLM_TERMINAL_PROGRESS FA2_FP8KV"
 
 qwen_check_bool_knobs() {
   local k v bad=0

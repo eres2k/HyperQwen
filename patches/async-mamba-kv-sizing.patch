@@ -5,17 +5,16 @@ from displayed concurrency, matching engine admission and auto-fit.
 Kind: fix
 What: account for async Mamba states and usable grouped KV capacity
 Upstream: none yet
-Cut-against: 0.33.0: #61183 moved check_enough_kv_cache_memory to kv_cache_planning.py and its group helpers now take
-  a KVCacheConfigBuilder first; the null-block hunk stays in kv_cache_utils
+Cut-against: 0.34.0: _check_enough_kv_cache_memory gained the hint argument
 Retires-when: upstream accounts for async states and usable grouped capacity
 
---- exported from 229386fa48 (async-mamba-kv-sizing); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from 2b8db9f99 (async-mamba-kv-sizing); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/v1/core/kv_cache_planning.py b/v1/core/kv_cache_planning.py
-index 00a07ee0ad..8a6c5236e7 100644
+index 3811c8f2f..cdc4dc9cc 100644
 --- a/v1/core/kv_cache_planning.py
 +++ b/v1/core/kv_cache_planning.py
-@@ -176,11 +176,16 @@
+@@ -221,11 +221,16 @@
              if groups
              else available_memory
          )
@@ -31,14 +30,14 @@ index 00a07ee0ad..8a6c5236e7 100644
 +            lambda am: _estimate_max_model_len_from_groups(
 +                builder, vllm_config, groups, am
 +            ),
+             _more_kv_cache_memory_hint(vllm_config),
          )
  
- 
 diff --git a/v1/core/kv_cache_utils.py b/v1/core/kv_cache_utils.py
-index a0e583761c..b622b829ed 100644
+index ed1cd80fb..f075f6808 100644
 --- a/v1/core/kv_cache_utils.py
 +++ b/v1/core/kv_cache_utils.py
-@@ -1084,7 +1084,10 @@
+@@ -1105,7 +1105,10 @@
              host_blocks_per_request += required
          else:
              num_blocks_per_request += required
@@ -51,10 +50,10 @@ index a0e583761c..b622b829ed 100644
          assert kv_cache_config.hisparse_host_num_blocks is not None
          limits.append(
 diff --git a/v1/kv_cache_interface.py b/v1/kv_cache_interface.py
-index ebeaa76e82..c17d26a60f 100644
+index 9e8d33730..2169041a8 100644
 --- a/v1/kv_cache_interface.py
 +++ b/v1/kv_cache_interface.py
-@@ -1144,8 +1144,15 @@
+@@ -1167,8 +1167,15 @@
  
      def max_memory_usage_bytes(self, vllm_config: VllmConfig) -> int:
          if vllm_config.cache_config.mamba_cache_mode == "align":
@@ -71,7 +70,7 @@ index ebeaa76e82..c17d26a60f 100644
              )
          else:
              return self.page_size_bytes * (1 + self.num_speculative_blocks)
-@@ -1155,8 +1162,8 @@
+@@ -1178,8 +1185,8 @@
          # no CP scaling applies.
          if vllm_config.cache_config.mamba_cache_mode == "align":
              # Block table rows are position-indexed over the full sequence
