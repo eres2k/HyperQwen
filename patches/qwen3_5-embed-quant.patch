@@ -13,16 +13,17 @@ Validated against vLLM 0.28.0. Reapply after upgrades.
 Kind: fix
 What: pass `quant_config` to the token embedding (main model and MTP module)
 Upstream: none yet
-Cut-against: 0.33.0
+Cut-against: 0.34.0: #51012 moved Qwen3.5 on CUDA to vllm/models/qwen3_5/nvidia/ (eager +
+  breakable CUDA graphs); the same two arguments go to its model.py and mtp.py, the old files keep theirs for ROCm/CPU
 Retires-when: upstream PR
 
---- exported from 199eaec7d2 (qwen3_5-embed-quant); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from 213fe700e (qwen3_5-embed-quant); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/model_executor/models/qwen3_5.py b/model_executor/models/qwen3_5.py
-index f105948f92..90f03ee543 100644
+index 6e370f180..e6c25a11a 100644
 --- a/model_executor/models/qwen3_5.py
 +++ b/model_executor/models/qwen3_5.py
-@@ -251,6 +251,8 @@
+@@ -249,6 +249,8 @@
          self.embed_tokens = VocabParallelEmbedding(
              self.vocab_size,
              config.hidden_size,
@@ -32,10 +33,36 @@ index f105948f92..90f03ee543 100644
  
          def get_layer(prefix: str):
 diff --git a/model_executor/models/qwen3_5_mtp.py b/model_executor/models/qwen3_5_mtp.py
-index 2acac6b5b7..4d19e54475 100644
+index b6b2c3851..b895b58c0 100644
 --- a/model_executor/models/qwen3_5_mtp.py
 +++ b/model_executor/models/qwen3_5_mtp.py
-@@ -84,6 +84,8 @@
+@@ -86,6 +86,8 @@
+         self.embed_tokens = VocabParallelEmbedding(
+             self.vocab_size,
+             config.hidden_size,
++            quant_config=vllm_config.quant_config,
++            prefix=maybe_prefix(prefix, "embed_tokens"),
+         )
+ 
+         # Workaround: mtp.fc is stored as BF16 in NVFP4 checkpoints but is
+diff --git a/models/qwen3_5/nvidia/model.py b/models/qwen3_5/nvidia/model.py
+index be483f5a8..d1ef4f59c 100644
+--- a/models/qwen3_5/nvidia/model.py
++++ b/models/qwen3_5/nvidia/model.py
+@@ -495,6 +495,8 @@
+         self.embed_tokens = VocabParallelEmbedding(
+             self.vocab_size,
+             config.hidden_size,
++            quant_config=self.quant_config,
++            prefix=maybe_prefix(prefix, "embed_tokens"),
+         )
+ 
+         def get_layer(prefix: str):
+diff --git a/models/qwen3_5/nvidia/mtp.py b/models/qwen3_5/nvidia/mtp.py
+index dfdee2d90..e4075e804 100644
+--- a/models/qwen3_5/nvidia/mtp.py
++++ b/models/qwen3_5/nvidia/mtp.py
+@@ -66,6 +66,8 @@
          self.embed_tokens = VocabParallelEmbedding(
              self.vocab_size,
              config.hidden_size,

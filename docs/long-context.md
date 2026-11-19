@@ -21,7 +21,7 @@ or `CTX=huge` in single-user mode). The rows below were measured on 0.28.0; the
 (see [vllm-0.30.md](vllm-0.30.md)), and the 0.31.0 port the same `CTX=huge` pool as 0.30
 (see [vllm-0.31.md](vllm-0.31.md)), and the 0.32.0 port the same `CTX=huge` pool as 0.31
 (see [vllm-0.32.md](vllm-0.32.md)), and the 0.33.0 port the same `CTX=huge` pool as 0.32
-(see [vllm-0.33.md](vllm-0.33.md)).
+(see [vllm-0.33.md](vllm-0.33.md); 0.34 notes in [vllm-0.34.md](vllm-0.34.md)).
 
 Measured on the 3090 (`--kv-cache-dtype kvarn_k4v2_g128 --block-size 128`,
 fp16 recurrent state, batch defaults otherwise). **Every row in this table is the

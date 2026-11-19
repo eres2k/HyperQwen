@@ -14,24 +14,16 @@ still exempt a sliding-window block that does not divide the scheduler block.
 Kind: own
 What: KVarN with the V2 runner and DFlash2 (SW groups, Mamba block index, selector guards)
 Upstream: none
-Cut-against: 0.33.0
+Cut-against: 0.34.0: upstream's divisor_of (no shared page) is kept; KVarN's padded SW page also divides
 Retires-when: rides with KVarN
 
---- exported from 9d1669650e (kvarn-v2-runner-0.33.0); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from f4f330cb6 (kvarn-v2-runner-0.33.0); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/model_executor/layers/attention/attention.py b/model_executor/layers/attention/attention.py
-index 24bf3c805f..74c87b60f0 100644
+index cce5cfbc2..e7ba8505f 100644
 --- a/model_executor/layers/attention/attention.py
 +++ b/model_executor/layers/attention/attention.py
-@@ -104,6 +104,7 @@
-     page_budget: int,
-     fallback: int,
-     kv_cache_spec: KVCacheSpec | None = None,
-+    divisor_of: int | None = None,
- ) -> int:
-     """Largest supported kernel block size whose page fits in ``page_budget``.
- 
-@@ -118,11 +119,31 @@
+@@ -122,11 +122,31 @@
      sizes = attn_backend.get_supported_kernel_block_sizes(kv_cache_spec)
      max_block_size = page_budget // per_token_bytes
      candidates = [s for s in sizes if isinstance(s, int)]
@@ -68,7 +60,7 @@ index 24bf3c805f..74c87b60f0 100644
      if not candidates:
          return fallback
      smallest = min(candidates)
-@@ -640,6 +661,13 @@
+@@ -666,6 +686,13 @@
              # cannot run the primary block start from their smallest block and
              # ``unify`` scales it up by an integer ratio.
              shared_page = vllm_config.cache_config.skip_page_size_padded
@@ -82,19 +74,28 @@ index 24bf3c805f..74c87b60f0 100644
              # The backend owns its packing
              kv_cache_spec = self.attn_backend.customize_spec(
                  SlidingWindowSpec(
-@@ -660,6 +688,7 @@
+@@ -689,7 +716,15 @@
                  page_budget,
                  block_size,
                  kv_cache_spec,
-+                divisor_of=block_size if shared_page else None,
+-                divisor_of=None if shared_page else block_size,
++                # Upstream: divide the primary block when there is no shared page.
++                # (kvarn-v2) KVarN pads the drafter's SW page to the mamba page and
++                # still needs a divisor of the primary block for prefix caching.
++                divisor_of=(
++                    block_size
++                    if not shared_page
++                    or str(vllm_config.cache_config.cache_dtype).startswith("kvarn")
++                    else None
++                ),
              )
              return SlidingWindowSpec(
                  block_size=sw_block_size,
 diff --git a/model_executor/models/qwen3_dflash.py b/model_executor/models/qwen3_dflash.py
-index 3653418613..dd62170de4 100644
+index 698d60e16..63fc2164b 100644
 --- a/model_executor/models/qwen3_dflash.py
 +++ b/model_executor/models/qwen3_dflash.py
-@@ -231,6 +231,15 @@
+@@ -263,6 +263,15 @@
          )
  
          self.sliding_window = sliding_window
@@ -111,7 +112,7 @@ index 3653418613..dd62170de4 100644
              self.num_heads,
              self.head_dim,
 diff --git a/v1/core/kv_cache_coordinator.py b/v1/core/kv_cache_coordinator.py
-index 4914fa04db..523ee1aca1 100644
+index 0a68a6081..87a51c69a 100644
 --- a/v1/core/kv_cache_coordinator.py
 +++ b/v1/core/kv_cache_coordinator.py
 @@ -111,7 +111,8 @@
@@ -125,10 +126,10 @@ index 4914fa04db..523ee1aca1 100644
          )
          self.scheduler_block_size = scheduler_block_size
 diff --git a/v1/core/single_type_kv_cache_manager.py b/v1/core/single_type_kv_cache_manager.py
-index bbcec2512a..5c8c66f6e1 100644
+index 6db7bcd03..9327d5f65 100644
 --- a/v1/core/single_type_kv_cache_manager.py
 +++ b/v1/core/single_type_kv_cache_manager.py
-@@ -1191,6 +1191,31 @@
+@@ -1197,6 +1197,31 @@
              num_computed_tokens - self.sliding_window + 1 - self.extra_retained_tokens,
          )
  
@@ -161,10 +162,10 @@ index bbcec2512a..5c8c66f6e1 100644
  class CircularBufferManager(FullAttentionManager):
      """Claims the ring's single block per request; prefix caching disabled."""
 diff --git a/v1/worker/gpu/model_runner.py b/v1/worker/gpu/model_runner.py
-index ba704474e2..968a8d594b 100644
+index 41039c2b4..5bdf41894 100644
 --- a/v1/worker/gpu/model_runner.py
 +++ b/v1/worker/gpu/model_runner.py
-@@ -1387,9 +1387,14 @@
+@@ -1466,9 +1466,14 @@
              decode_graph_eligible=decode_graph_eligible,
              max_seq_len_np=max_seq_len_np,
          )
@@ -181,10 +182,10 @@ index ba704474e2..968a8d594b 100644
      def prepare_inputs(
          self,
 diff --git a/v1/worker/gpu/spec_decode/dflash2/speculator.py b/v1/worker/gpu/spec_decode/dflash2/speculator.py
-index ce4a9289cc..755063fcc7 100644
+index ed9b1aed6..9f8b31931 100644
 --- a/v1/worker/gpu/spec_decode/dflash2/speculator.py
 +++ b/v1/worker/gpu/spec_decode/dflash2/speculator.py
-@@ -97,6 +97,9 @@
+@@ -101,6 +101,9 @@
              IS_DRAFTING=True,
              USE_FP64=USE_FP64,
          )
@@ -194,7 +195,7 @@ index ce4a9289cc..755063fcc7 100644
          # vLLM 0.28.0's rejection sampler expects pre-temperature logits. With TRUNCATE
          # the cached row is the truncated proposal (-inf outside the kept support).
          realized = scores
-@@ -260,7 +263,7 @@
+@@ -268,7 +271,7 @@
              device,
              cache_steps=self.num_speculative_steps,
          )
@@ -203,7 +204,7 @@ index ce4a9289cc..755063fcc7 100644
              (self.max_num_reqs, self.draft_block),
              dtype=self.draft_tokens.dtype,
              device=device,
-@@ -752,6 +755,8 @@
+@@ -751,6 +754,8 @@
          scores = self._score_candidates(candidate_ids, unary_logits, hidden_states)
          # The walk writes the drafter's own block into _selector_tokens; it is copied into
          # draft_tokens below, where _apply_lookup can fuse it with the lookup.
