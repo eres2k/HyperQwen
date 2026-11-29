@@ -40,8 +40,8 @@ have never touched.
 ## About this fork
 
 This is a personal fork of [syv-ai/HyperQwen](https://github.com/syv-ai/HyperQwen),
-based on its current `main` (0 commits behind on 2026-11-29). It runs one Qwen3.8-27B W4A16 + DFlash2 setup on a
-single RTX 5090. Everything else in this README describes upstream; the badges,
+based on its current `main` (0 commits behind on 2026-11-29). It runs one Qwen3.8-27B + DFlash2 setup on a
+single RTX 5090 (W4A16 until 2026-11-29, NVFP4 since; see below). Everything else in this README describes upstream; the badges,
 Docker image and issues links point there too, and nothing here is built or
 published as an image. What the fork adds on top:
 
@@ -50,6 +50,9 @@ published as an image. What the fork adds on top:
 | **vLLM 0.34.0 port** of the patch series | 61 patches moved to v0.34.0 (44 clean, 17 resolved), 8 retired because 0.34 no longer needs them (Marlin int8-activation patches and `marlin-tune-table` with W4A8 gone, the V1 sampler patch, `dflash2-prewarm`, two that are upstream now). Qwen3.5 on CUDA moved to `vllm/models/qwen3_5/nvidia/`, so `embed-quant`, `embed-uva` and `mtp-draft-vocab` edit those files too. `INT8_ACT` now stops the launcher; batch mode defaults to W4A16. | One RTX 5090, single-user DFlash2 profile only: [docs/vllm-0.34.md](docs/vllm-0.34.md) |
 | **`MM_IMAGES`** in `launcher_common.sh` | Images per prompt (default 1). At the fixed count of 1, a second image anywhere in the chat history was an HTTP 400. The encoder budget is per token, so a higher count costs no startup VRAM. | — |
 | **fp8 KV with the DFlash2 drafter on `TRITON_ATTN`** (`spec-decode-scratch-within-budget`) | The fp8 route from [docs/long-context.md](docs/long-context.md) (`--kv-cache-dtype fp8`, `TRITON_ATTN` on target and drafter) died at engine init on 0.34 with `int4 3D scratch plan geometry disagrees with the builder's`: the shared scratch plan uses the target's geometry (4 KV heads × 256), the drafter's builder has 8 × 128. The kernels index the scratch from the layer's own head size, so the check now only requires the plan's rows to be wide enough. | RTX 5090, `KV_MEM=4.6e9`: 92,104-token fp8 pool (bf16 at 7.2 GiB: 91,750) with the engine at 23.2 instead of 26.1 GB; decode time per step equal at 2k and +2–2.5 % at 20k/50k against bf16 on `FLASH_ATTN` (3 clean runs each); GSM8K n=500 0.942 vs 0.948; needle at 55k 3/3 |
+| **sm_120 prefill launch** (`sm120-prefill-attn-tiles`, `VLLM_SM120_PREFILL_TILES`, off by default) | With the fp8 pool the 16 head-256 attention layers run Triton unified attention, and on sm_120 prefill got vLLM's decode-shaped default launch (BLOCK_M 16 = 2 query tokens per program at 6 q heads per KV head, 32-token KV tiles); upstream's tuned launch (`tuned_large_head`) is B200-only. `64,32,4,2` keeps the 32-token KV tile, so the online-softmax order and the output are bit-identical. Only batches with ≥ 128 query tokens take it; verify steps and split-KV decode keep their launch. | Kernel (24 q / 4 kv heads, fp8 LBNHC pool, 1,792-token chunk): 3.39 / 9.11 / 23.75 → 1.74 / 4.58 / 11.49 ms at 8k / 20k / 50k context (~90 → ~185 TFLOPS), output sha identical. End to end (fp8 KV, 600 W, exclusive GPU): 50k-token prompt 16.79 → 14.21 s (prefill 3,002 → 3,542 tok/s, level with the bf16 pool on `FLASH_ATTN`), 32k −11 %, 20k −8 %, warm 50k −29 %, decode unchanged |
+| **Embed UVA for a bf16 table** (`qwen3_5-embed-uva-bf16`, `VLLM_EMBED_UVA_BF16=1` together with `EMBED_UVA=1`) | `EMBED_UVA` only moved a quantized (`weight_packed`) embedding to pinned host RAM. A ModelOpt NVFP4 checkpoint keeps `embed_tokens` in bf16 (248,320 × 5,120 = 2.37 GiB), which made it 2.1 GB larger on the card than the W4A16 build. The opt-in moves that table through the same UVA view. | PCIe Gen3 x16: gathers bit-identical; 11 µs per decode step (8 rows), 60 µs at 64 rows, 2.7 ms per 2,048-token prefill chunk (~2 % of NVFP4 prefill); NVFP4 engine 24.8 → 22.2 GiB on the card (W4A16 build: 22.6 GiB) for 2.4 GB of pinned host RAM |
+| **NVFP4 (W4A4) on sm_120** — kernel choice and checkpoint recipe, no extra patch | See [NVFP4 on one RTX 5090](#nvfp4-on-one-rtx-5090). | Prefill 3–4× faster, decode step +7 %, quality held |
 
 Two things learned on the way, both about the fp8 pool on this hybrid model:
 
@@ -60,6 +63,57 @@ Two things learned on the way, both about the fp8 pool on this hybrid model:
 - The checkpoint ships no KV scales (`kv_cache_scheme: null`), so the fp8 cache
   runs at scale 1.0. Quality held on the checks above; calibrated scales would
   remove the risk.
+
+### NVFP4 on one RTX 5090
+
+Measured 2026-11-29 on one RTX 5090 (PCIe Gen3 x16, 600 W, driver 595.99, vLLM 0.34.0 + this series),
+every arm booted on an otherwise idle card with the same flags: fp8 KV on `TRITON_ATTN`, DFlash2 k = 7,
+bf16 DeltaNet state (`--mamba-ssm-cache-dtype bfloat16`, which also enables the fused CUDA GDN verify
+kernel: −3 to −4 % per decode step against fp16), `VLLM_SM120_PREFILL_TILES=64,32,4,2`, 65,536-token window.
+
+**Kernel.** vLLM's own `CutlassNvFp4LinearKernel` has only 128×128×128 tiles for M ≤ 256 on sm_120, so a
+DFlash2 verify step (8 rows per sequence) wastes most of each tile: decode steps were 54 % slower than
+W4A16 Marlin. FlashInfer's sm_120 CUTLASS FP4 GEMM (`FlashInferCutlassNvFp4LinearKernel`, autotuned
+small-M tiles) streams 1,500–1,570 GB/s at M = 8–64 on real weights; it reads the same weight layout and
+gives bit-identical outputs. vLLM picks it once `FlashInferCuteDslNvFp4LinearKernel` (reports support on
+sm_120 but needs sm_10x) is skipped: `VLLM_DISABLED_KERNELS=FlashInferCuteDslNvFp4LinearKernel`.
+
+| One MLP layer (gate_up + down), µs | M = 8 | 16 | 32 | 64 | 2048 |
+|---|---|---|---|---|---|
+| int4 Marlin g128 (W4A16) | 92.3 | 94.5 | 100.3 | 172.4 | ~4,740 |
+| vLLM CUTLASS FP4 | 162 | 159 | 150 | 128 | ~550 |
+| FlashInfer CUTLASS FP4 | 99.7 | 105.6 | 100.5 | 108.0 | ~850 |
+
+The remaining gap at M = 8 is bytes: NVFP4 stores 4.5 bits per weight (FP8 scale per 16) against 4.125
+for int4 with a 16-bit scale per 128.
+
+**Two traps.** FlashInfer JIT-links its sm_120 FP4 module with `-L$CUDA_HOME/lib64 -lcudart`, and the pip
+`nvidia/cu13` tree the launcher uses as `CUDA_HOME` has only `lib/libcudart.so.13`: the link fails. Link it
+once with `LIBRARY_PATH` pointing at a directory holding `libcudart.so -> …/lib/libcudart.so.13`; the module
+is then cached under `~/.cache/flashinfer/<version>/120f/cached_ops/fp4_gemm_cutlass_sm120` and loads on every
+boot. And set `MAX_JOBS` for a first boot that JIT-compiles: a launcher started with a clean environment let
+ninja run one nvcc per CPU thread (20) next to the model load, which exhausted 61 GB of RAM.
+
+**Checkpoint.** A LoRA finetune (r = 16, attention, GDN `out_proj` and MLP) was merged into its bf16 base
+and quantized on the CPU, tensor by tensor, with a re-implementation of ModelOpt 0.47's NVFP4 weight
+quantization (global scale `amax × fl32(1/2688)`; one global amax shared by {q, k, v}, {gate, up} and
+{in_proj_qkv, in_proj_z}). On the base weights it reproduces the base's public ModelOpt NVFP4 build byte for
+byte (984 M packed bytes, 123 M block scales, all 401 global scales); the activation `input_scale`s are
+taken from that build. 4.3 minutes, 10 GB of RAM, no GPU.
+
+| Finetune on one RTX 5090 | W4A16 (Marlin) | NVFP4, vLLM CUTLASS¹ | NVFP4, FlashInfer CUTLASS + bf16 embed UVA |
+|---|---|---|---|
+| Cold time to first token, 2k / 8k / 20k / 50k prompt (s) | 0.49 / 1.99 / 5.20 / 14.21 | 0.13 / 0.56 / 1.64 / 5.45 | 0.14 / 0.57 / 1.61 / 5.38 |
+| Prefill at 2k / 8k / 50k (tok/s) | 4,255 / 4,155 / 3,542 | 17,055 / 15,062 / 9,336 | 15,928 / 14,678 / 9,451 |
+| Decode time per speculative step, short / mid / long context (ms) | 12.7 / 15.4 / 18.0 | 19.6 / 22.3 / 24.5 | 13.7 / 16.4 / 19.1 |
+| Tool-call round of an agent session, time to first token (s) | 0.82 | 0.32 | 0.28 |
+| Aggregate decode, 4 / 8 parallel 1k-token requests (tok/s) | 339 / 460 | 302 / 419 | 377 / 721 |
+| Engine VRAM, nvidia-smi (GiB) | 22.6 | 24.8 | 22.2 |
+| 104-case task suite (private) / GSM8K n = 500 | 88 / 0.954 | — | 91 / 0.944 |
+
+¹ Same quantization of the base model, not the finetune: speed only. Medians of 2–5 runs per cell; the
+mid/long decode rows average prompts of 8–20k and 32–50k tokens. Aggregate decode varies ±8 % between
+identical runs.
 
 ## Quick start
 
