@@ -1,0 +1,90 @@
+sm_120 (RTX 50): a prefill-shaped launch for head-size-256 Triton attention, behind
+VLLM_SM120_PREFILL_TILES="BLOCK_M,TILE_SIZE,num_warps,num_stages" (unset = off, unchanged).
+
+Why: with the fp8 KV pool the target's 16 full-attention layers run TRITON_ATTN, and on
+sm_120 prefill gets vLLM's decode-shaped defaults (BLOCK_M 16 = 2 query tokens per program
+at 6 q heads per kv head, TILE 32, default warps); upstream's tuned_large_head launch is
+B200-only. Measured on an RTX 5090 (24 q / 4 kv heads, 1,792-token chunk, LBNHC fp8 pool,
+installed module, 2026-11-29): 3.39 / 9.11 / 23.75 ms -> 1.74 / 4.58 / 11.49 ms at 8k /
+20k / 50k context with "64,32,4,2", output sha identical (the KV tile, hence the
+online-softmax order, is unchanged). Only batches with >= 128 query tokens take it, so
+verify steps and split-KV decode keep their launch. Local patch (not upstream HyperQwen).
+--- local patch, 2026-11-29 ---
+--- a/v1/attention/ops/triton_unified_attention.py	2026-11-29 06:54:35.522469177 +0100
++++ b/v1/attention/ops/triton_unified_attention.py	2026-11-29 06:54:35.523390583 +0100
+@@ -7,6 +7,8 @@
+ #  - Chih-Chieh Yang <chih.chieh.yang@ibm.com>
+ #  - Thomas Parnell <tpa@zurich.ibm.com>
+ 
++import functools
++import os
+ from typing import Any
+ 
+ import torch
+@@ -942,6 +944,34 @@
+     return sliding_window == 1024 and head_size in (128, 256)
+ 
+ 
++@functools.lru_cache(maxsize=1)
++def _sm120_prefill_tiles():
++    """HyperQwen: 2D prefill launch for head size 256 on sm_120 (RTX 50), from
++    VLLM_SM120_PREFILL_TILES="BLOCK_M,TILE_SIZE,num_warps,num_stages", or None (off).
++
++    The default launch is decode-shaped (BLOCK_M 16 = 2 query tokens per program at
++    6 query heads per KV head, TILE 32, Triton's default warps): measured on an RTX
++    5090 with the fp8 KV pool (24 q / 4 kv heads, 1,792-token chunk) it reaches ~90
++    TFLOPS; "64,32,4,2" runs the same prefill at ~185 TFLOPS (x1.94 at 8k context,
++    x1.99 at 20k, x2.11 at 50k) with bit-identical output, because the KV tile -- the
++    online-softmax reduction order -- is unchanged. Upstream tunes this shape for
++    B200 only (tuned_large_head)."""
++    raw = os.environ.get("VLLM_SM120_PREFILL_TILES", "").strip()
++    if not raw:
++        return None
++    try:
++        bm, tile, warps, stages = (int(x) for x in raw.split(","))
++    except ValueError:
++        logger.warning("VLLM_SM120_PREFILL_TILES=%r is not BLOCK_M,TILE,warps,stages; ignored", raw)
++        return None
++    pow2 = lambda n: n > 0 and n & (n - 1) == 0
++    if not (pow2(bm) and bm >= 16 and pow2(tile) and tile >= 32 and warps in (1, 2, 4, 8) and 1 <= stages <= 4):
++        logger.warning("VLLM_SM120_PREFILL_TILES=%r is out of range; ignored", raw)
++        return None
++    logger.info("sm_120 head-256 prefill launch: BLOCK_M=%d TILE=%d warps=%d stages=%d", bm, tile, warps, stages)
++    return bm, tile, warps, stages
++
++
+ def _get_tile_size(
+     head_size: int,
+     sliding_window: int,
+@@ -1118,6 +1148,22 @@
+         BLOCK_Q = BLOCK_M // num_queries_per_kv
+         launch_num_warps = 8
+         launch_num_stages = 2
++    # HyperQwen: the same under-tiling on sm_120, for prefill-shaped batches only
++    # (>= 128 query tokens: verify steps and split-KV decode keep their launch).
++    sm120_tiles = (
++        _sm120_prefill_tiles()
++        if head_size == 256
++        and max_seqlen_q >= 128
++        and num_queries_per_kv <= 16
++        and not tuned_large_head
++        and current_platform.is_device_capability_family(120)
++        else None
++    )
++    if sm120_tiles is not None:
++        BLOCK_M = sm120_tiles[0]
++        BLOCK_Q = BLOCK_M // num_queries_per_kv
++        launch_num_warps = sm120_tiles[2]
++        launch_num_stages = sm120_tiles[3]
+ 
+     # gfx1201: prefill / chunked-prefill / mixed launch. It sets BLOCK_Q, so it comes
+     # before the grid size and the 2D/3D choice. The default launch is kept for
+@@ -1174,6 +1220,8 @@
+     # path (used when max_seqlen_q > 1) reads TILE_SIZE_PREFILL.
+     if tuned_large_head:
+         TILE_SIZE_PREFILL = 128
++    elif sm120_tiles is not None:
++        TILE_SIZE_PREFILL = sm120_tiles[1]
+     elif rdna_prefill_tile is not None:
+         TILE_SIZE_PREFILL = rdna_prefill_tile
+ 
