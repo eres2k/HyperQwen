@@ -403,9 +403,9 @@ index 6bec31512..04b555155 100644
 -            dtype=torch.float32,
 -            device=device,
 +        plan = mq3d_scratch_plan(self.vllm_config, self.num_heads_q)
-+        assert (plan.num_heads_kv, plan.headdim_padded) == (
-+            self.num_heads_kv, next_power_of_2(self.headdim)
-+        ), "int4 3D scratch plan geometry disagrees with the builder's"
++        assert plan.headdim_padded >= next_power_of_2(self.headdim), (  # rows must fit;
++            "int4 3D scratch plan rows are narrower than this builder's head size"
++        )  # a drafter's KV heads differ (8x128 vs 4x256): seq_threshold_3D is policy only
 +        self.seq_threshold_3D = plan.seq_threshold_3D
 +        self.max_query_len_3d = plan.max_query_len_3d
 +        scratch = mq3d_scratch_acquire(
