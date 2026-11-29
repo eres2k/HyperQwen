@@ -1,0 +1,33 @@
+VLLM_EMBED_UVA_BF16=1 (with VLLM_EMBED_UVA=1): also move an UNQUANTIZED token embedding to pinned
+host RAM behind a CUDA UVA view. Unset = unchanged (only a weight_packed table is moved).
+
+Why: a ModelOpt NVFP4 checkpoint of Qwen3.8-27B keeps embed_tokens in bf16 (248,320 x 5,120 =
+2.37 GiB of VRAM), which made the NVFP4 build 2.1 GB larger than the W4A16 one and too big to sit
+beside Qwen3-TTS 1.7B + Whisper + ComfyUI on a 32 GB RTX 5090. Measured on that card (PCIe Gen3
+x16, 2026-11-29): gathers through the UVA view are bit-identical; 11 us for 8 rows (one decode
+step), 60 us for 64 rows, 2.7 ms for a 2,048-token prefill chunk (~2 % of NVFP4 prefill).
+Local patch (not upstream HyperQwen).
+--- local patch, 2026-11-29 ---
+--- a/model_executor/models/qwen3_5.py	2026-11-29 14:29:59.029451151 +0100
++++ b/model_executor/models/qwen3_5.py	2026-11-29 14:29:59.030150462 +0100
+@@ -27,6 +27,8 @@
+ from collections.abc import Iterable
+ from typing import ClassVar
+ 
++import os
++
+ import torch
+ from torch import nn
+ from transformers import (
+@@ -120,6 +122,11 @@
+     if not envs.VLLM_EMBED_UVA:
+         return
+     weight = getattr(embedding, "weight_packed", None)
++    if weight is None and os.environ.get("VLLM_EMBED_UVA_BF16", "0") == "1":
++        # HyperQwen local (sm120-nvfp4 work): an unquantized table too, e.g. a ModelOpt NVFP4
++        # checkpoint that keeps embed_tokens in bf16 (248,320 x 5,120 = 2.37 GiB). Same UVA view;
++        # a row read is 10 KiB instead of 5. Opt-in so the default stays as upstream HyperQwen.
++        weight = getattr(embedding, "weight", None)
+     if weight is None:
+         logger.warning_once(
+             "VLLM_EMBED_UVA=1 but the token embedding is not quantized "

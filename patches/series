@@ -72,3 +72,4 @@ flashinfer-sm75-spec-graphs.patch
 gdn-sm75-cuda-prefill.patch
 terminal-request-progress.patch
 sm120-prefill-attn-tiles.patch
+qwen3_5-embed-uva-bf16.patch
