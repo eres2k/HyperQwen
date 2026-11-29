@@ -37,6 +37,30 @@ what is and is not portable yet, and
 [Field tests wanted](#field-tests-wanted) if you have half an hour on a GPU we
 have never touched.
 
+## About this fork
+
+This is a personal fork of [syv-ai/HyperQwen](https://github.com/syv-ai/HyperQwen),
+based on its current `main` (0 commits behind on 2026-11-29). It runs one Qwen3.8-27B W4A16 + DFlash2 setup on a
+single RTX 5090. Everything else in this README describes upstream; the badges,
+Docker image and issues links point there too, and nothing here is built or
+published as an image. What the fork adds on top:
+
+| Change | What it does | Measured |
+|---|---|---|
+| **vLLM 0.34.0 port** of the patch series | 61 patches moved to v0.34.0 (44 clean, 17 resolved), 8 retired because 0.34 no longer needs them (Marlin int8-activation patches and `marlin-tune-table` with W4A8 gone, the V1 sampler patch, `dflash2-prewarm`, two that are upstream now). Qwen3.5 on CUDA moved to `vllm/models/qwen3_5/nvidia/`, so `embed-quant`, `embed-uva` and `mtp-draft-vocab` edit those files too. `INT8_ACT` now stops the launcher; batch mode defaults to W4A16. | One RTX 5090, single-user DFlash2 profile only: [docs/vllm-0.34.md](docs/vllm-0.34.md) |
+| **`MM_IMAGES`** in `launcher_common.sh` | Images per prompt (default 1). At the fixed count of 1, a second image anywhere in the chat history was an HTTP 400. The encoder budget is per token, so a higher count costs no startup VRAM. | — |
+| **fp8 KV with the DFlash2 drafter on `TRITON_ATTN`** (`spec-decode-scratch-within-budget`) | The fp8 route from [docs/long-context.md](docs/long-context.md) (`--kv-cache-dtype fp8`, `TRITON_ATTN` on target and drafter) died at engine init on 0.34 with `int4 3D scratch plan geometry disagrees with the builder's`: the shared scratch plan uses the target's geometry (4 KV heads × 256), the drafter's builder has 8 × 128. The kernels index the scratch from the layer's own head size, so the check now only requires the plan's rows to be wide enough. | RTX 5090, `KV_MEM=4.6e9`: 92,104-token fp8 pool (bf16 at 7.2 GiB: 91,750) with the engine at 23.2 instead of 26.1 GB; decode time per step equal at 2k and +2–2.5 % at 20k/50k against bf16 on `FLASH_ATTN` (3 clean runs each); GSM8K n=500 0.942 vs 0.948; needle at 55k 3/3 |
+
+Two things learned on the way, both about the fp8 pool on this hybrid model:
+
+- fp8 is ~1.7× denser than bf16 here, not 2×: the GDN/Mamba state pages share the
+  KV pool and stay unquantised, and the attention block grows from 448 to 896
+  tokens to match their page size. Size `KV_MEM` from the measured pool, not
+  from half the bf16 figure.
+- The checkpoint ships no KV scales (`kv_cache_scheme: null`), so the fp8 cache
+  runs at scale 1.0. Quality held on the checks above; calibrated scales would
+  remove the risk.
+
 ## Quick start
 
 ```bash
