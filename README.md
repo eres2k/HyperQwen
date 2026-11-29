@@ -75,8 +75,10 @@ kernel: −3 to −4 % per decode step against fp16), `VLLM_SM120_PREFILL_TILES=
 DFlash2 verify step (8 rows per sequence) wastes most of each tile: decode steps were 54 % slower than
 W4A16 Marlin. FlashInfer's sm_120 CUTLASS FP4 GEMM (`FlashInferCutlassNvFp4LinearKernel`, autotuned
 small-M tiles) streams 1,500–1,570 GB/s at M = 8–64 on real weights; it reads the same weight layout and
-gives bit-identical outputs. vLLM picks it once `FlashInferCuteDslNvFp4LinearKernel` (reports support on
-sm_120 but needs sm_10x) is skipped: `VLLM_DISABLED_KERNELS=FlashInferCuteDslNvFp4LinearKernel`.
+gives bit-identical outputs. vLLM's auto-selection already picks it on sm_120 (the CuTe-DSL kernel ahead of
+it declines, it needs sm_10x; vLLM's own CUTLASS kernel comes after it), as long as its JIT module builds:
+see the first trap below. The vLLM CUTLASS column was measured with the FlashInfer FP4 kernels listed in
+`VLLM_DISABLED_KERNELS`.
 
 | One MLP layer (gate_up + down), µs | M = 8 | 16 | 32 | 64 | 2048 |
 |---|---|---|---|---|---|
