@@ -1,0 +1,81 @@
+Keep Qwen4's token embedding in pinned host RAM (VLLM_EMBED_UVA=1), and register the knobs both
+host-RAM patches read. Off by default.
+
+Kind: feature (port of qwen3_5-embed-uva + qwen3_5-embed-uva-bf16 to vllm/models/qwen4_exp)
+What: 248,320 x 2,048 bf16 = 0.95 GiB of VRAM goes to the KV pool; the MTP head shares the table.
+Cut-against: vllm 0.1.dev26393+gf247de72b (image vllm/vllm-openai:qwen4, PR vllm-project/vllm#71659)
+
+--- a/envs.py	2026-12-04 12:19:03.433221442 +0100
++++ b/envs.py	2026-12-04 12:19:03.444271188 +0100
+@@ -93,6 +93,9 @@
+     VLLM_MAIN_CUDA_VERSION: str = "13.2"
+     VLLM_FLOAT32_MATMUL_PRECISION: Literal["highest", "high", "medium"] = "highest"
+     VLLM_BATCH_INVARIANT: bool = False
++    # HyperQwen: token embedding / vision tower in host RAM (qwen4/patches)
++    VLLM_EMBED_UVA: bool = False
++    VLLM_VISION_CPU_OFFLOAD_GB: float = 0.0
+     VLLM_TRITON_USE_TD: bool | None = None
+     VLLM_GPU_SYNC_CHECK: Literal["warn", "error"] | None = None
+     MAX_JOBS: str | None = None
+@@ -649,6 +652,12 @@
+     # Enable batch-invariant mode: deterministic results regardless of
+     # batch composition. Requires NVIDIA GPU with compute capability >= 9.0.
+     "VLLM_BATCH_INVARIANT": lambda: bool(int(os.getenv("VLLM_BATCH_INVARIANT", "0"))),
++    # HyperQwen: keep the token embedding in pinned host RAM (default off).
++    "VLLM_EMBED_UVA": lambda: os.environ.get("VLLM_EMBED_UVA", "0") == "1",
++    # HyperQwen: host-RAM budget for the vision tower's weights (default off).
++    "VLLM_VISION_CPU_OFFLOAD_GB": lambda: float(
++        os.environ.get("VLLM_VISION_CPU_OFFLOAD_GB", "0")
++    ),
+     "VLLM_REPLICATE_EMBED": lambda: (
+         os.getenv("VLLM_REPLICATE_EMBED", "0").strip().lower() in ("1", "true")
+     ),
+--- a/models/qwen4_exp/nvidia/model.py	2026-12-04 12:19:03.434731850 +0100
++++ b/models/qwen4_exp/nvidia/model.py	2026-12-04 12:19:03.444688887 +0100
+@@ -82,7 +82,11 @@
+ from vllm.multimodal.inputs import MultiModalFeatureSpec
+ from vllm.sequence import IntermediateTensors
+ from vllm.tokenizers.registry import cached_tokenizer_from_config
+-from vllm.utils.torch_utils import aux_stream, current_stream
++from vllm.utils.torch_utils import (
++    aux_stream,
++    current_stream,
++    get_accelerator_view_from_cpu_tensor,
++)
+ from vllm.v1.attention.backends.registry import MambaAttentionBackendEnum
+ from vllm.v1.kv_cache_interface import MambaSpec
+ 
+@@ -178,6 +182,24 @@
+ )
+ 
+ 
++def _offload_embedding_to_uva(embedding: nn.Module) -> None:
++    """VLLM_EMBED_UVA=1: keep the token embedding in pinned host RAM.
++
++    Rows are read through a CUDA UVA view, like vLLM's own n-gram table, so a
++    decode step pulls a few 4 KiB rows over PCIe instead of holding 0.95 GiB in
++    VRAM. Callers skip tied embeddings: lm_head would read the whole table.
++    """
++    weight = getattr(embedding, "weight", None)
++    if not envs.VLLM_EMBED_UVA or weight is None:
++        return
++    if getattr(weight, "_vllm_is_uva_offloaded", False):
++        return
++    cpu_weight = weight.data.to("cpu").pin_memory()
++    weight.data = get_accelerator_view_from_cpu_tensor(cpu_weight)
++    weight._vllm_is_uva_offloaded = True
++    torch.cuda.empty_cache()
++
++
+ class Qwen4ExpSparseMoeBlock(Qwen3NextSparseMoeBlock):
+     """Qwen3Next MoE with Qwen4Exp HC validation."""
+ 
+@@ -799,6 +821,8 @@
+             weights,
+             mapper=mapper,
+         )
++        if not getattr(self.config, "tie_word_embeddings", False):
++            _offload_embedding_to_uva(self.embed_tokens)
+         return loaded
+ 
+ 

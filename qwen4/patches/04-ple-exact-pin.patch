@@ -1,0 +1,72 @@
+VLLM_PLE_EXACT_PIN=1: pin the n-gram table at its exact size. torch's pinned allocator rounds every block up
+to a power of two, so the 9.54 + 1.19 GiB NVFP4 table took 16 + 2 GiB of host RAM (measured 2026-12-04).
+
+Kind: local
+Retires-when: upstream allocates the table without the rounding
+
+--- a/envs.py	2026-12-04 13:31:00.981754250 +0100
++++ b/envs.py	2026-12-04 13:31:17.892264079 +0100
+@@ -95,6 +95,7 @@
+     VLLM_BATCH_INVARIANT: bool = False
+     # HyperQwen: token embedding / vision tower in host RAM (qwen4/patches)
+     VLLM_EMBED_UVA: bool = False
++    VLLM_PLE_EXACT_PIN: bool = False
+     VLLM_VISION_CPU_OFFLOAD_GB: float = 0.0
+     VLLM_TRITON_USE_TD: bool | None = None
+     VLLM_GPU_SYNC_CHECK: Literal["warn", "error"] | None = None
+@@ -654,6 +655,8 @@
+     "VLLM_BATCH_INVARIANT": lambda: bool(int(os.getenv("VLLM_BATCH_INVARIANT", "0"))),
+     # HyperQwen: keep the token embedding in pinned host RAM (default off).
+     "VLLM_EMBED_UVA": lambda: os.environ.get("VLLM_EMBED_UVA", "0") == "1",
++    # HyperQwen: pin the Qwen4 n-gram table at its exact size (default off).
++    "VLLM_PLE_EXACT_PIN": lambda: os.environ.get("VLLM_PLE_EXACT_PIN", "0") == "1",
+     # HyperQwen: host-RAM budget for the vision tower's weights (default off).
+     "VLLM_VISION_CPU_OFFLOAD_GB": lambda: float(
+         os.environ.get("VLLM_VISION_CPU_OFFLOAD_GB", "0")
+--- a/models/qwen4_exp/common/ngram_embedding.py	2026-12-04 13:31:00.988959728 +0100
++++ b/models/qwen4_exp/common/ngram_embedding.py	2026-12-04 13:31:01.011877190 +0100
+@@ -15,6 +15,7 @@
+ import torch.nn.functional as F
+ from torch import nn
+ 
++import vllm.envs as envs
+ from vllm.compilation.breakable_cudagraph import eager_break_during_capture
+ from vllm.distributed import (
+     get_dp_group,
+@@ -64,6 +65,27 @@
+ logger = init_logger(__name__)
+ 
+ 
++def _exact_pinned(rows: int, dim: int, dtype: torch.dtype) -> torch.Tensor:
++    """Pinned host tensor of exactly the requested size.
++
++    torch's pinned allocator rounds each block up to a power of two: a 9.54 GiB
++    table takes 16 GiB. Anonymous pages registered with CUDA are just as pinned
++    (`is_pinned()`, UVA) without the slack. Registered for the process lifetime.
++    """
++    import mmap
++
++    nbytes = rows * dim * dtype.itemsize
++    if nbytes == 0:
++        return torch.empty(rows, dim, dtype=dtype, device="cpu")
++    pages = mmap.mmap(-1, nbytes, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
++    tensor = torch.frombuffer(pages, dtype=dtype, count=rows * dim).view(rows, dim)
++    torch.cuda.init()
++    err = torch.cuda.cudart().cudaHostRegister(tensor.data_ptr(), nbytes, 0)
++    if err != 0 or not tensor.is_pinned():
++        raise RuntimeError(f"cudaHostRegister of {nbytes} bytes failed: {err}")
++    return tensor
++
++
+ class Qwen4ExpPLEEmbedding(PLEVocabParallelEmbedding, ABC):
+     """ETP-sharded PLE table shared by device and pinned-host backends."""
+ 
+@@ -743,6 +765,8 @@
+             return torch.empty(
+                 num_embeddings, embedding_dim, dtype=dtype, device="meta"
+             )
++        if envs.VLLM_PLE_EXACT_PIN:
++            return _exact_pinned(num_embeddings, embedding_dim, dtype)
+         return torch.empty(
+             num_embeddings,
+             embedding_dim,

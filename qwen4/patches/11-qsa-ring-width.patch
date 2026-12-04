@@ -1,0 +1,23 @@
+More than 4 draft tokens with Qwen4's sparse attention. The ring of raw index keys holds one group of 4 plus the draft
+tokens: 12 rows for 7 drafts, which does not divide the attention block size (2240), and the engine refused to start.
+Take the next multiple of 4 that does (16). The kernels read the width from the cache's shape; MTP with 3 keeps 8.
+
+Kind: local
+Retires-when: upstream sizes the QSA ring to a divisor of the block size
+
+--- a/models/qwen4_exp/common/qsa_indexer.py
++++ b/models/qwen4_exp/common/qsa_indexer.py
+@@ -902,6 +902,13 @@
+         # overwrite a committed key the next step needs to close the group.
+         span = self.compress_ratio + vllm_config.num_speculative_tokens
+         capacity = round_up(span, self.compress_ratio)
++        # 7 drafts need 12 rows, which does not divide every block size. A wider
++        # ring is as good: take the next number of groups that does.
++        while (
++            capacity < self.cache_config.block_size
++            and self.cache_config.block_size % capacity != 0
++        ):
++            capacity += self.compress_ratio
+         assert self.cache_config.block_size % capacity == 0, (
+             f"QSA ring capacity {capacity} must divide the attention block "
+             f"size {self.cache_config.block_size}"

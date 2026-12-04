@@ -1,0 +1,20 @@
+Return the reload's freed staging buffers to the card. They stay in torch's cache otherwise, and the card is shared
+with other services: 31,637 -> 29,003 MiB in use right after sleep level 2 -> wake (measured 2026-12-04). This alone
+does not prevent the OOM at the first request; that is 09.
+
+Kind: local
+Retires-when: upstream empties the cache after reload_weights
+
+--- a/v1/worker/gpu_worker.py	2026-12-04 13:49:43.439273747 +0100
++++ b/v1/worker/gpu_worker.py	2026-12-04 13:49:43.447933162 +0100
+@@ -730,6 +730,10 @@
+             self.model_runner.reload_weights(
+                 weights_iterator, weights_path, is_checkpoint_format
+             )
++        # The layerwise reload leaves freed staging buffers in torch's cache. On a card
++        # shared with other services they are missing at the next request.
++        gc.collect()
++        torch.accelerator.empty_cache()
+ 
+     def set_kv_cache_reclaimable(self, reclaimable: bool) -> None:
+         """Whether the KV cache holds nothing to keep, so that a weight update

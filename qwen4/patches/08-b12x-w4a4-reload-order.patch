@@ -1,0 +1,34 @@
+Put the NVFP4 expert FC1 halves in b12x kernel order when they are loaded, for W4A4 and W4A8 too (A16 and CSF
+already do). b12x otherwise swaps [gate; up] to [up; gate] in place at first use and remembers the address
+(_W13_NORMALIZED_STORAGES). vLLM reloads into the same storage, so after sleep level 2 -> wake every expert layer
+ran with swapped halves and the model wrote nonsense (measured 2026-12-04, all 40 layers).
+
+Kind: upstream bug
+Retires-when: vLLM or b12x redoes the swap after a weight reload
+
+--- a/model_executor/layers/fused_moe/oracle/nvfp4.py
++++ b/model_executor/layers/fused_moe/oracle/nvfp4.py
+@@ -372,7 +372,7 @@
+             w2_scale_2=w2_scale_2,
+             a2_scale=a2_scale,
+             is_act_and_mul=is_act_and_mul,
+-            reorder_w13=use_a16 or csf_scales,
++            reorder_w13=True,
+         )
+     elif nvfp4_backend == NvFp4MoeBackend.FLASHINFER_CUTEDSL:
+         (
+--- a/model_executor/layers/fused_moe/b12x.py
++++ b/model_executor/layers/fused_moe/b12x.py
+@@ -43,8 +43,10 @@
+     **{(codec, None): ("w4a16", codec, "w31") for codec in B12X_BLOCK_CODECS},
+     ("mxfp4", "mxfp8"): ("w4a8_mx", "fp4_e8m0_k32", "w31"),
+     ("mxfp4", None): ("w4a16", "fp4_e8m0_k32", "w31"),
+-    ("nvfp4", "nvfp4"): ("nvfp4", "modelopt_nvfp4", "w31"),
+-    ("nvfp4", "mxfp8"): ("w4a8_nvfp4", "modelopt_nvfp4", "w31"),
++    # "w13": the loader puts the FC1 halves in kernel order. With "w31" b12x swaps them in
++    # place at first use, once per address, and a reload into the same storage stays unswapped.
++    ("nvfp4", "nvfp4"): ("nvfp4", "modelopt_nvfp4", "w13"),
++    ("nvfp4", "mxfp8"): ("w4a8_nvfp4", "modelopt_nvfp4", "w13"),
+     ("nvfp4", None): ("w4a16", "modelopt_nvfp4", "w13"),
+ }
+ 

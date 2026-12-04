@@ -1,0 +1,20 @@
+Free the expert block scales of a reload. The new quant config kept pointing at the staging tensors after their
+values were copied into the prepared storage: 48 MiB per layer, 1,920 MiB for 40 layers, and the first request
+after sleep level 2 -> wake ran out of VRAM (measured 2026-12-04).
+
+Kind: upstream bug
+Retires-when: vLLM's B12xExperts points its quant config at the prepared scales
+
+--- a/model_executor/layers/fused_moe/b12x.py
++++ b/model_executor/layers/fused_moe/b12x.py
+@@ -520,6 +520,10 @@
+             params_dtype=self.moe_config.in_dtype,
+         )
+         prepared = self._reuse_prepared_storage(layer, prepared)
++        if self._source_format not in B12X_BLOCK_CODECS:
++            # A reload copied its scales into the prepared storage: drop the staging copies.
++            self.quant_config._w1.scale = prepared.w1_blockscale
++            self.quant_config._w2.scale = prepared.w2_blockscale
+         discards_weights = prepared.plan.discards_source_parameters
+         if discards_weights or self._csf_scales:
+             self._release_source_parameters(layer, weights=discards_weights)

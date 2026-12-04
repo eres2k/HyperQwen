@@ -1,0 +1,19 @@
+Report the preview build as a 0.35 development version. The image's build has no git tag to derive a
+version from and calls itself 0.1.dev26393, although the code is main after 0.34 (2026-12-03).
+Nexus reads /version to choose the sleep level: below 0.34 it would park ~24 GB of weights in RAM.
+
+Kind: local
+Retires-when: the Qwen4 support (vllm-project/vllm#71659) ships in a tagged release
+
+--- a/_version.py	2026-12-04 12:20:31.632562391 +0100
++++ b/_version.py	2026-12-04 12:20:31.633135300 +0100
+@@ -18,7 +18,7 @@
+ commit_id: str | None
+ __commit_id__: str | None
+ 
+-__version__ = version = '0.1.dev26393+gf247de72b'
+-__version_tuple__ = version_tuple = (0, 1, 'dev26393', 'gf247de72b')
++__version__ = version = '0.35.0.dev26393+gf247de72b'
++__version_tuple__ = version_tuple = (0, 35, 0, 'dev26393', 'gf247de72b')
+ 
+ __commit_id__ = commit_id = 'gf247de72b'

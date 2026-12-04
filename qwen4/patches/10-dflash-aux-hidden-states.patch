@@ -1,0 +1,125 @@
+DFlash drafts with Qwen4 (RadixArk/Qwen4-35B-A3B-Dflash2). The draft reads the target's state after layers 19, 23, 27,
+31 and 35; the Qwen4 model did not hand it out and the config refused every draft but MTP. With 4 hyper-connection streams
+that state is the attention input of the next layer (after the n-gram injection and the learned mix), as SGLang's
+Qwen4 model captures it (sgl-project/sglang#55182, branch qwen4). The plain mean over the streams (sgl-project/sglang
+#45142, another draft) runs too, but the draft then gets only 1.64 tokens per step.
+
+Kind: local
+Retires-when: upstream supports DFlash for Qwen4Exp (vllm-project/vllm#56295 lifts the config guard)
+
+--- a/models/qwen4_exp/nvidia/model.py
++++ b/models/qwen4_exp/nvidia/model.py
+@@ -33,11 +33,13 @@
+     VocabParallelEmbedding,
+ )
+ from vllm.model_executor.models.interfaces import (
++    EagleModelMixin,
+     HasInnerState,
+     IsHybrid,
+     MambaStateShapes,
+     MixtureOfExperts,
+     MultiModalEmbeddings,
++    SupportsEagle3,
+     SupportsHCSP,
+     SupportsLoRA,
+     SupportsMRoPE,
+@@ -396,6 +398,7 @@
+         input_ids: torch.Tensor | None,
+         query_start_loc: torch.Tensor | None,
+         ngram_context: torch.Tensor | None,
++        aux_hidden_states: list[torch.Tensor] | None = None,
+     ) -> tuple[torch.Tensor, BlockOutput, torch.Tensor]:
+         if prev_block_output is None:
+             assert prev_injection is None
+@@ -429,6 +432,10 @@
+         if self.use_hc_sequence_parallel:
+             # Positions retain the full token axis for both text and MRoPE inputs.
+             block_input = sp_all_gather(block_input)[: positions.shape[-1]]
++        if aux_hidden_states is not None:
++            # What a DFlash draft is trained on: the streams as this layer's
++            # attention reads them, after PLE and the learned mix.
++            aux_hidden_states.append(block_input)
+         if self.layer_type == "linear_attention":
+             attn_out = self.linear_attn(hidden_states=block_input)
+         elif self.layer_type in _QSA_LAYER_TYPES:
+@@ -512,7 +519,7 @@
+             moe.experts.update_expert_map()
+ 
+ 
+-class Qwen4ExpModel(nn.Module):
++class Qwen4ExpModel(nn.Module, EagleModelMixin):
+     hf_to_vllm_mapper = Qwen3_5Model.hf_to_vllm_mapper | _EXTRA_WEIGHTS_MAPPER
+ 
+     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
+@@ -654,7 +661,7 @@
+         query_start_loc: torch.Tensor | None = None,
+         ngram_context: torch.Tensor | None = None,
+         deepstack_input_embeds: IntermediateTensors | None = None,
+-    ) -> torch.Tensor | IntermediateTensors:
++    ) -> torch.Tensor | IntermediateTensors | tuple[torch.Tensor, list[torch.Tensor]]:
+         if get_pp_group().is_first_rank:
+             if inputs_embeds is not None:
+                 hidden_states = inputs_embeds
+@@ -685,6 +692,7 @@
+         block_output = None
+         injection = None
+         last_layer = None
++        aux_hidden_states: list[torch.Tensor] = []
+         if self.start_layer < self.end_layer:
+             self._start_layer_ple_prefetch(
+                 self.layers[self.start_layer],
+@@ -711,6 +719,12 @@
+                 input_ids=input_ids,
+                 query_start_loc=query_start_loc,
+                 ngram_context=ngram_context,
++                # Layer ids count completed layers: k is the input of layer k.
++                aux_hidden_states=(
++                    aux_hidden_states
++                    if layer_idx in self.aux_hidden_state_layers
++                    else None
++                ),
+             )
+             if deepstack_input_embeds is not None and layer_idx < len(
+                 deepstack_input_embeds
+@@ -778,6 +792,8 @@
+             # this tensor is needed by the final mixer regardless).
+             num_tokens = multi_hidden.shape[0]
+             self._mtp_hidden_buffer[:num_tokens].copy_(multi_hidden)
++        if aux_hidden_states:
++            return sample_hidden_states, aux_hidden_states
+         return sample_hidden_states
+ 
+     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
+@@ -829,6 +845,7 @@
+ class Qwen4ExpForCausalLM(
+     nn.Module,
+     HasInnerState,
++    SupportsEagle3,
+     SupportsHCSP,
+     SupportsLoRA,
+     SupportsMRoPE,
+--- a/model_executor/models/config.py
++++ b/model_executor/models/config.py
+@@ -1631,13 +1631,21 @@
+         spec_config = vllm_config.speculative_config
+         if spec_config is not None and spec_config.method not in {
+             "mtp",
++            "dflash",
+             "ngram",
+             "ngram_gpu",
+         }:
+             raise NotImplementedError(
+                 "Qwen4Exp speculative decoding supports only its native MTP "
+-                "checkpoint and linear n-gram proposers"
++                "checkpoint, DFlash drafts and linear n-gram proposers"
+             )
++        if (
++            spec_config is not None
++            and spec_config.method == "dflash"
++            and parallel_config.pipeline_parallel_size != 1
++        ):
++            # The forward does not relay aux hidden states between PP stages.
++            raise NotImplementedError("Qwen4Exp DFlash requires PP=1")
+ 
+ 
+ class ColQwen3_5Config(Qwen3_5ForConditionalGenerationConfig):

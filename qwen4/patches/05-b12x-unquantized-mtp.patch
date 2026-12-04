@@ -1,0 +1,24 @@
+MOE_BACKEND=b12x: the checkpoint's MTP head has unquantized experts, for which vLLM raises instead of choosing
+a kernel (it already exempts humming and marlin for this case). Use Triton there; auto would need an nvcc JIT build.
+
+Kind: local
+Retires-when: upstream exempts b12x in select_unquantized_moe_backend
+
+--- a/model_executor/layers/fused_moe/oracle/unquantized.py	2026-12-04 13:31:00.995934550 +0100
++++ b/model_executor/layers/fused_moe/oracle/unquantized.py	2026-12-04 13:31:01.011378787 +0100
+@@ -321,6 +321,15 @@
+     # unquantized layer (e.g. excluded via modules_to_not_convert, or an
+     # unquantized MTP draft of a quantized model) falls through to auto instead
+     # of erroring.
++    # The b12x kernels are FP4-only too. Auto would pick FlashInfer's CUTLASS kernel on
++    # SM12x, a 97-file nvcc JIT build, so an unquantized layer (the MTP head) takes Triton.
++    if runner_backend in ["b12x", "flashinfer_b12x"]:
++        return oracle.return_or_raise(
++            UnquantizedMoeBackend.BATCHED_TRITON
++            if moe_config.activation_format.is_batched
++            else UnquantizedMoeBackend.TRITON,
++            AVAILABLE_BACKENDS,
++        )
+     if runner_backend not in ["auto", "humming", "marlin", "rdna3", "rdna3_int4_int8"]:
+         requested_backend = map_unquantized_backend(runner_backend)
+         if (

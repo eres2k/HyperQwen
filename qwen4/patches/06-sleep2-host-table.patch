@@ -1,0 +1,67 @@
+Sleep level 2 with the n-gram table in host RAM (VLLM_PLE_EXACT_PIN=1). reload_weights rebuilt the table on
+the GPU first and ran out of memory (9.54 GiB, measured 2026-12-04). The pinned embedding now skips the
+layerwise reload, as DeepSeek-V4.1's host engram does, and shards already in RAM are not read again.
+
+Kind: local
+Retires-when: upstream sets _skip_layerwise_reload on Qwen4ExpPLEPinnedHostEmbedding
+
+--- a/models/qwen4_exp/common/ngram_embedding.py	2026-12-04 13:45:37.369833790 +0100
++++ b/models/qwen4_exp/common/ngram_embedding.py	2026-12-04 13:45:37.395443794 +0100
+@@ -716,6 +716,9 @@
+     """PLE table loaded into pinned CPU memory and looked up through UVA."""
+ 
+     supports_prefetch: ClassVar[bool] = True
++    # The table stays in host RAM during sleep. A layerwise reload would rebuild it on the
++    # GPU (9.5 GiB) first; DeepSeek-V4.1's host engram sets the same flag.
++    _skip_layerwise_reload: bool = True
+ 
+     def __init__(
+         self,
+--- a/models/qwen4_exp/nvidia/ngram_embedding.py	2026-12-04 13:45:37.377150961 +0100
++++ b/models/qwen4_exp/nvidia/ngram_embedding.py	2026-12-04 13:45:53.877188442 +0100
+@@ -11,6 +11,7 @@
+ from transformers import Qwen4ExpTextConfig
+ 
+ from vllm.config import get_current_vllm_config
++import vllm.envs as envs
+ from vllm.distributed import get_engram_dp_group, get_etp_group, get_tp_group
+ from vllm.distributed.engram_pool import EngramTable, get_engram_pool
+ from vllm.logger import init_logger
+@@ -715,6 +716,17 @@
+                         f"PLE embedding shard index {shard_index} exceeds "
+                         f"split_ngram_parts={self.split_ngram_parts}"
+                     )
++                # Waking from sleep level 2 re-reads the checkpoint, but pinned rows never
++                # left host RAM: keep each shard that is already in place.
++                host_shards = (
++                    embedding.__dict__.setdefault("_host_shards_loaded", set())
++                    if envs.VLLM_PLE_EXACT_PIN
++                    and type(embedding) is Qwen4ExpPLEPinnedHostEmbedding
++                    else None
++                )
++                if host_shards is not None and (shard_index, suffix) in host_shards:
++                    loaded.add(f"ngram_embedding.{suffix}")
++                    continue
+                 checkpoint_start = shard_index * shard_size
+                 expected_rows = max(
+                     0,
+@@ -748,6 +760,8 @@
+                         embedding.record_checkpoint_rows(
+                             checkpoint_start, checkpoint_start + expected_rows
+                         )
++                    if host_shards is not None:
++                        host_shards.add((shard_index, suffix))
+                 loaded.add(f"ngram_embedding.{suffix}")
+                 continue
+             if nvfp4_method is not None and name in (
+--- a/models/qwen4_exp/nvidia/model.py	2026-12-04 13:45:37.384059399 +0100
++++ b/models/qwen4_exp/nvidia/model.py	2026-12-04 13:45:37.395876416 +0100
+@@ -190,7 +190,7 @@
+     VRAM. Callers skip tied embeddings: lm_head would read the whole table.
+     """
+     weight = getattr(embedding, "weight", None)
+-    if not envs.VLLM_EMBED_UVA or weight is None:
++    if not envs.VLLM_EMBED_UVA or weight is None or weight.is_meta:
+         return
+     if getattr(weight, "_vllm_is_uva_offloaded", False):
+         return
