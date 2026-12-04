@@ -7,7 +7,7 @@ at 6 q heads per kv head, TILE 32, default warps); upstream's tuned_large_head l
 B200-only. Measured on an RTX 5090 (24 q / 4 kv heads, 1,792-token chunk, LBNHC fp8 pool,
 installed module, 2026-11-29): 3.39 / 9.11 / 23.75 ms -> 1.74 / 4.58 / 11.49 ms at 8k /
 20k / 50k context with "64,32,4,2", output sha identical (the KV tile, hence the
-online-softmax order, is unchanged). Only batches with >= 128 query tokens take it, so
+online-softmax order, is unchanged). Only batches with >= 192 query tokens take it (smaller ones are slower with it, 2026-12-04), so
 verify steps and split-KV decode keep their launch. Local patch (not upstream HyperQwen).
 --- local patch, 2026-11-29 ---
 --- a/v1/attention/ops/triton_unified_attention.py	2026-11-29 06:54:35.522469177 +0100
@@ -61,11 +61,11 @@ verify steps and split-KV decode keep their launch. Local patch (not upstream Hy
          launch_num_warps = 8
          launch_num_stages = 2
 +    # HyperQwen: the same under-tiling on sm_120, for prefill-shaped batches only
-+    # (>= 128 query tokens: verify steps and split-KV decode keep their launch).
++    # (>= 192 query tokens: verify steps and split-KV decode keep their launch).
 +    sm120_tiles = (
 +        _sm120_prefill_tiles()
 +        if head_size == 256
-+        and max_seqlen_q >= 128
++        and max_seqlen_q >= 192
 +        and num_queries_per_kv <= 16
 +        and not tuned_large_head
 +        and current_platform.is_device_capability_family(120)
