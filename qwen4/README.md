@@ -1,8 +1,34 @@
 # Qwen4-35B-A3B (NVFP4) on one 32 GB card
 
-Status 2026-12-04: runs with `MOE_BACKEND=b12x`, survives sleep level 2 -> wake, compared with the live 27B. The W4A16
-variant is in `models/served/qwen4-35b-a3b-nvfp4-hyperqwen` (hard links) as a selectable model, not the default. It runs with
-the DFlash2 draft in `models/Qwen4-35B-A3B-DFlash2`.
+Status 2026-12-05 01:39: the Tricorder fine-tune v1 in the 8-bit build (next section) is live in Nexus as `qwen4-35b-a3b-nvfp4-hyperqwen`,
+with a DFlash2 draft. `models/served/...` holds hard links to `models/eval/qwen4-35b-a3b-tricorder-v1-mx8`. The entry before it
+(same build, untrained) is in `models/eval/.served-20261205-0137`, the one with attention in BF16 in `models/eval/.served-20261204-2313`.
+
+## The 8-bit build (MXFP8 attention, output matrix and draft)
+
+Experts stay NVFP4 with 16-bit activations. Attention, `lm_head` and the DFlash2 draft go from BF16 to MXFP8
+(`/mnt/ai/hq-port/qwen4/shrink/scripts/build_mx8.py`). Needs patch 12, and Marlin for these layers:
+`EXTRA_ARGS="--kernel-config.linear_backend_per_quant.mxfp8 marlin"` (the b12x MXFP8 kernel segfaults on the first request).
+
+| 2026-12-04, DFlash2, 7 drafts | BF16 attention | 8-bit build | 8-bit, uncensored |
+|---|---|---|---|
+| engine VRAM | 27.2 GiB | 25.2 GiB | 25.2 GiB |
+| Tricorder cases, of 104 | 87 | 85 | 85 |
+| GSM8K, 300 questions | 97.3 % | 97.3 % | 97.3 % |
+| long German answer, tok/s | 288 | 333 | 374 |
+| 8 requests at once, tok/s in total | 443 | 464 | 511 |
+| German answers with a foreign word, of 400 | 56 | 59 | not measured |
+
+`KV_MEM=1879048192` (1.75 GiB) holds 67,238 tokens, one full 65,536-token window. A wake takes about 67 s.
+
+Tried and left out:
+
+- **Calibrated expert weights** (`RadixArk/Qwen4-35B-A3B-NVFP4`): 55 of 400 German answers with a foreign word against 59
+  (-1.0 points, 95 %: -5.2 to +3.2), 82 of 104 Tricorder cases, GSM8K 98.0 %. No visible gain.
+- **Shorter drafts:** 3 instead of 7 drafts cost 6.10 instead of 6.73 ms per step. Chat gains about 2 % (noise), maths loses 25
+  to 37 %, code 11 to 22 %. An adaptive draft length is not worth a patch.
+
+## The variants before it
 
 Measured with b12x, MTP k=3, fp8 KV 2 GiB = 98,304 tokens: weights 23.07 GiB VRAM, engine 27.8 GB after boot and
 28.3 GB after a wake, ready in 80-100 s, wake 44-51 s, 10.7 GiB pinned host RAM for the n-gram table.
@@ -21,9 +47,13 @@ Measured with b12x, MTP k=3, fp8 KV 2 GiB = 98,304 tokens: weights 23.07 GiB VRA
 - **Use W4A16** (`...-NVFP4A16-...`, same weight files): fastest and best of the three.
 - **W4A4 only with `B12X_DYNAMIC_DETERMINISTIC_OUTPUT=1`.** By default b12x adds the expert outputs with 16-bit atomics
   in arrival order: the same greedy request gives different answers, and once a tool call turned into an invented answer.
-- **Open: foreign words** (5 to 15 of 80 German answers per run, with MTP and with DFlash2). All variants now and then put the right word in the wrong language into German text ("much"
-  for "viel", "几个" for "einige"). Not caused by sleep, speculation alone, the summing order or the activations;
-  4-bit weights or the model itself are left. The unquantized model does not fit this box.
+- **Foreign words in German are a flaw of the model**, about 14 % of the answers (`german_many.py`, 400 answers). All variants now
+  and then put the right word in the wrong language into German text ("much" for "viel", "几个" for "einige"). Not caused by sleep,
+  speculation, the summing order, the activations or the 4-bit experts alone: recomputed on the CPU in fp32 without a quantized
+  KV cache, a foreign word is the top choice in 5 of 7 affected greedy answers, and others see it with Qwen's own FP8 weights
+  (QwenLM/Qwen4#15). The 80-answer probe swings between 5 and 15 on the same weights; compare builds with `german_many.py`.
+- **Greedy is not repeatable with W4A16:** scoring the same 6,890 tokens twice gives the same top word for 95.5 % of them.
+  `B12X_DYNAMIC_DETERMINISTIC_OUTPUT` is ignored for W4A16 and works for W4A4 only.
 
 ## DFlash2 draft instead of the MTP head
 
@@ -68,7 +98,7 @@ Function checks, images and two sleep/wake rounds pass with both. Not measured w
 | File | Purpose |
 |---|---|
 | `install.sh` | build `venv-qwen4` from the wheel, then `apply.sh` |
-| `apply.sh`, `patches/` | 01 token embedding in pinned host RAM (-0.95 GiB VRAM), 02 vision tower offload, 03 version string (Nexus picks the sleep level by it), 04 pin the n-gram table at its real size (torch's pinned allocator rounds up to a power of two, +7 GiB RAM), 05 b12x with the unquantized MTP experts, 06 sleep level 2 keeps the n-gram table in RAM, 07 free cached VRAM after the wake reload, 08 W4A4 experts keep the right half order after a wake (without it the model writes nonsense), 09 free 1,920 MiB of expert scales after a wake, 10 hand out the layer states a DFlash draft needs, 11 QSA ring width for 7 drafts (12 does not divide the block size) |
+| `apply.sh`, `patches/` | 01 token embedding in pinned host RAM (-0.95 GiB VRAM), 02 vision tower offload, 03 version string (Nexus picks the sleep level by it), 04 pin the n-gram table at its real size (torch's pinned allocator rounds up to a power of two, +7 GiB RAM), 05 b12x with the unquantized MTP experts, 06 sleep level 2 keeps the n-gram table in RAM, 07 free cached VRAM after the wake reload, 08 W4A4 experts keep the right half order after a wake (without it the model writes nonsense), 09 free 1,920 MiB of expert scales after a wake, 10 hand out the layer states a DFlash draft needs, 11 QSA ring width for 7 drafts (12 does not divide the block size), 12 quantized output matrix (`lm_head` in MXFP8), 13 thinking controls: `reasoning_effort` medium, minimal and max, and thinking off next to an effort, which Qwen4's encoder answers with an error (needs an engine start) |
 | `precompile.sh` | build FlashInfer's sm_120 MoE kernel; needs `--yes`, took the box down on 2026-12-04 (read its header). Not needed for `MOE_BACKEND=b12x` |
 | `precompile_topk.sh` | build FlashInfer's `topk` and `sampling` (needed for DFlash2) on the CPU, one job, 10 GB cap, ~14 min. Without it the first DFlash2 start compiles them and runs into the start timeout |
 | `start_qwen4.sh` | launcher, knobs in its header. FlashInfer's JIT cache is in `venv-qwen4/.cache`: its build commands contain the venv path, so venvs sharing one cache rebuild each other's modules |
@@ -80,10 +110,14 @@ Without that line nothing changes.
 
 ## Limits of this build
 
-- **Through Nexus (tested 2026-12-04, last at 18:37, with DFlash2):** swap from the 27B ~110 s, back ~105 s. The engine takes
-  27.3 GB, 27.8 GB after a long prompt. With the idle speech models unloaded and media search off the card ~2.2 GB stay free;
-  text, thinking, tools, images, a long prompt, 8 requests at once and Whisper work.
-  - **No speech output while Qwen4 is loaded:** Qwen3-TTS 1.7B needs ~4.3 GB more and answers "CUDA out of memory".
+- **Through Nexus (8-bit build, tested 2026-12-04 23:15):** ready ~100 s after a start. The engine takes 25.7 GB and 4.5 GB stay
+  free. Text, thinking, tools, a 54,000-token prompt and 4 requests at once work.
+  - **No speech output with the 1.7B voice while Qwen4 is loaded:** Qwen3-TTS 1.7B needs more than 5 GB and answers "CUDA out of
+    memory".
+  - **The 0.6B voice works beside it (tested 2026-12-05 02:00):** 42 s of German speech during 4 long answers and a 40,000-token
+    prompt. With Whisper on the card too, only 60-135 MiB stay free: 6 s clips work, 40-46 s clips failed in 2 of 3 rounds. The
+    engine grew from 25.7 to 26.2 GB during the tests.
+  - With BF16 attention (tested 18:37) the engine took 27.3 GB, 27.8 GB after a long prompt, and ~2.2 GB stayed free.
   - Media search (2.1 GB) climbed onto the card between the stop of one model and the start of the next: 35-95 MiB free. Nexus
     now sends it away first and sizes the room by the incoming model (`vllmStartNow`, `tests/vllm-swap-footprint.test.js` in
     the Nexus repo; live since 2026-12-04 18:35): ~2.2 GB free. Test: `/mnt/ai/hq-port/qwen4/run_gateway2.sh`.
@@ -104,3 +138,4 @@ wakes the live engine again. It takes the live model offline and needs the opera
 After the German probe, `accept.py` prints the accepted tokens per step (`ACCEPT_MIN=` ends a config below that) and
 `domain_probe.py` measures math, code and chat separately (`DOMAINS=0` skips it).
 `compare.py` and `eval104.py` beside it put several runs side by side.
+`CONFIG@many,gsm` runs only the named tests of a config; `GERMAN_SEEDS=10` adds the 400-answer German test (~7 min).

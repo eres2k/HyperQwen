@@ -1,0 +1,19 @@
+An output matrix in 8 bit. Qwen4's model class builds lm_head without a quantization config, so a checkpoint that carries
+it as MXFP8 (or any other compressed-tensors format) cannot be loaded. Pass the config on, as the other model classes do.
+Checkpoints whose config groups do not name lm_head keep the 16-bit matrix (checked 2026-12-04 with check_config.py).
+
+Kind: local
+Retires-when: upstream passes quant_config to lm_head in models/qwen4_exp/nvidia/model.py
+
+--- a/models/qwen4_exp/nvidia/model.py
++++ b/models/qwen4_exp/nvidia/model.py
+@@ -890,6 +890,9 @@
+             self.lm_head = ParallelLMHead(
+                 config.vocab_size,
+                 config.hidden_size,
++                # A checkpoint may carry a quantized output matrix; without one in its
++                # config groups this stays the plain bf16 head.
++                quant_config=self.quant_config,
+                 prefix=maybe_prefix(prefix, "lm_head"),
+             )
+         else:

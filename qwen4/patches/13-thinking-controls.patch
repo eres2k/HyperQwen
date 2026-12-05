@@ -1,0 +1,33 @@
+Accept what clients send for the thinking controls. Qwen4's own chat encoder (encoding_qwen4.py in the checkpoint) raises on
+`reasoning_effort: medium` and on `enable_thinking: false` together with an effort; vLLM answers 400. Qwen3.8 took both, so
+every client with a default effort broke when it switched thinking off for one call (122 failed runs in Nexus Agents, 2026-12-04/05).
+
+Kind: local
+Retires-when: upstream maps the levels in renderers/qwen4.py (or the encoder accepts the combinations)
+
+--- a/renderers/qwen4.py
++++ b/renderers/qwen4.py
+@@ -108,7 +108,22 @@
+             )
+         if "thinking" in kwargs:
+             kwargs["enable_thinking"] = kwargs.pop("thinking")
+-        if kwargs.get("reasoning_effort") == "none":
++        # The chat encoder knows off, low, high and xhigh and refuses every other
++        # value. Clients send the OpenAI levels: take the nearest one.
++        effort = kwargs.get("reasoning_effort")
++        if isinstance(effort, str):
++            effort = {
++                "none": "off",
++                "minimal": "low",
++                "medium": "high",
++                "max": "xhigh",
++            }.get(effort, effort)
++            kwargs["reasoning_effort"] = effort
++        # It also refuses "thinking off" next to a level, which is what a client
++        # with a default effort sends when one call switches thinking off. Either
++        # switch set to off means off, as Qwen4Parser reads it.
++        if kwargs.get("enable_thinking") is False or effort == "off":
++            kwargs["enable_thinking"] = False
+             kwargs["reasoning_effort"] = "off"
+         tools = kwargs.pop("tools", None)
+         kwargs = {
