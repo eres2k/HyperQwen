@@ -22,3 +22,6 @@ fa2/python/**/*.so
 
 # Turing launcher server logs
 /logs/
+# Qwen4: its own venv, the downloaded vLLM layer and wheel
+venv-qwen4/
+qwen4/.build/

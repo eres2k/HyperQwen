@@ -1,6 +1,6 @@
 Accept what clients send for the thinking controls. Qwen4's own chat encoder (encoding_qwen4.py in the checkpoint) raises on
 `reasoning_effort: medium` and on `enable_thinking: false` together with an effort; vLLM answers 400. Qwen3.8 took both, so
-every client with a default effort broke when it switched thinking off for one call (122 failed runs in Nexus Agents, 2026-12-04/05).
+every client with a default effort broke when it switched thinking off for one call (122 failed agent runs on 2026-12-04/05).
 
 Kind: local
 Retires-when: upstream maps the levels in renderers/qwen4.py (or the encoder accepts the combinations)

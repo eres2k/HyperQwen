@@ -4,8 +4,6 @@
 # patched 0.34 series in venv/ does not know qwen4_moe, and its DFlash2 / split-KV verify /
 # head-256 attention patches are for Qwen3.8-27B.
 #
-# nexus-vllm picks this file through LAUNCHER=qwen4/start_qwen4.sh in <model>/hyperqwen.env.
-#
 # Knobs (environment; defaults in brackets):
 #   MODEL          checkpoint directory (required)
 #   MAX_LEN        context window [65536]. The model goes to 1M; KV is ~11 KiB per token at fp8.
@@ -26,9 +24,10 @@
 #   PLE            where the 20B-parameter n-gram table lives: ram = pinned host RAM [ram]
 #                  (10.7 GiB for the NVFP4 table), disk = read rows from the checkpoint files
 #                  through the page cache. disk cannot sleep at level 2 (no weight reload).
-#   MOE_BACKEND    kernel for the NVFP4 experts [auto]. auto picks FlashInfer's CUTLASS kernel on
-#                  sm_120 (JIT-compiled with nvcc on first use); b12x = the SM12x kernels in the
-#                  flashinfer-python package, which vLLM only uses when asked.
+#   MOE_BACKEND    kernel for the NVFP4 experts [b12x] = the SM12x kernels in the flashinfer-python
+#                  package, which vLLM only uses when asked. auto picks FlashInfer's CUTLASS kernel
+#                  on sm_120 and compiles it on first use: 97 nvcc runs of 7 GB each, which ran a
+#                  64 GB box out of RAM (see precompile.sh).
 #   EMBED_UVA      1 = token embedding in pinned host RAM, 0.95 GiB less VRAM [1]
 #   VISION, MM_IMAGES, VISION_OFFLOAD, REQ_METRICS, PREFIX_CACHE, GPU_UTIL, EXTRA_ARGS,
 #   PRINT_ARGV     as in single-user/start_qwen.sh
@@ -93,7 +92,8 @@ case "${SPEC:-mtp}" in
   *) echo "start_qwen4: SPEC=$SPEC is not available for Qwen4 (mtp, dflash2 or off)" >&2; exit 1 ;;
 esac
 
-MOE_ARGS=(); [ "${MOE_BACKEND:-auto}" = auto ] || MOE_ARGS=(--moe-backend "$MOE_BACKEND")
+MOE_BACKEND=${MOE_BACKEND:-b12x}
+MOE_ARGS=(); [ "$MOE_BACKEND" = auto ] || MOE_ARGS=(--moe-backend "$MOE_BACKEND")
 
 if [ "${PREFIX_CACHE:-1}" = 1 ]; then PC_ARGS=(--enable-prefix-caching); else PC_ARGS=(--no-enable-prefix-caching); fi
 qwen_vision_args
