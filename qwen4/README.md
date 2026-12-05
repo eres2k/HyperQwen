@@ -2,7 +2,13 @@
 
 Qwen's 35B mixture-of-experts model with NVFP4 experts, an 8-bit KV cache, images, tool calls and the DFlash2 draft, in
 27 GiB of VRAM (25 GiB with the [8-bit build](#the-8-bit-build-mxfp8-attention-output-matrix-and-draft)). One request at a time:
-about 290 tok/s in English chat, 400 to 680 in code and maths; a 50,000-token prompt is read in about 3 s.
+300 tok/s in English chat, 530 to 600 in code and maths (8-bit build: 385 and 650 to 760); a 50,000-token prompt is read in
+under 3 s.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/media/qwen4-benchmarks-dark.png">
+  <img alt="Benchmarks of Qwen4-35B-A3B on one RTX 5090: writing speed by task, reading long prompts, several requests at once, VRAM" src="../docs/media/qwen4-benchmarks-light.png" width="100%">
+</picture>
 
 **Tested on one machine:** RTX 5090 (32 GB), driver 595.99, Linux, Python 3.14, 64 GB RAM. `b12x` has kernels for Blackwell only
 (RTX 50 series and its workstation cards). Other cards, two cards and a Docker image of this build are untested.
@@ -27,8 +33,12 @@ Ready after about 100 s (the first start builds one more kernel, about a minute)
 listens on this machine only; `openssl rand -hex 24 > api_key.txt` sets a key and opens it to the network. All knobs are in the
 header of `start_qwen4.sh`.
 
-- **The card should be free.** The engine takes 27.4 GB, 28 GB after long prompts. If other programs need the card too, use the
+- **The card should be free.** The engine takes 26 GiB after the start and up to 27 GiB in use. If other programs need the card too, use the
   8-bit build. `KV_MEM` cannot go much lower: the pool has to hold one full window (`MAX_LEN`).
+- **Several users:** only two requests run side by side, the others wait, because each one takes almost half of the KV pool however
+  short it is. With the 8-bit build there is room for more: `KV_MEM=4294967296` (4 GiB) runs four at once, 940 instead of 630 tok/s in
+  total, with 26.8 GiB of VRAM.
+- **Measure it yourself:** `python3 qwen4/bench.py` while the server runs (about 2 minutes).
 - **Images:** `VISION=1` turns them on, `MM_IMAGES=4` allows four per request instead of one.
 - **Without the draft:** leave out `SPEC` and `DRAFT_MODEL` (and `precompile_topk.sh`). The model's own MTP head drafts then:
   slower for code and maths, faster for short tool calls.
@@ -37,6 +47,24 @@ header of `start_qwen4.sh`.
 - **Keep `MOE_BACKEND` at `b12x`.** `auto` compiles 97 files with nvcc at 7 GB each and ran a 64 GB machine out of RAM.
 - **It puts foreign words into other languages.** About 14 % of the German answers have one ("几个" for "einige"). That is the
   model, not this build: [QwenLM/Qwen4#15](https://github.com/QwenLM/Qwen4/issues/15).
+
+## Numbers behind the picture
+
+Fresh install from this repository on 2026-12-05, commands as above, RTX 5090 at 600 W, `qwen4/bench.py`: temperature 0.7, medians.
+
+| tok/s, one request at a time | maths | code | English chat | German chat |
+|---|---|---|---|---|
+| standard, thinking off / on | 595 / 649 | 533 / 383 | 303 / 284 | 252 / 240 |
+| 8-bit build, thinking off / on | 756 / 829 | 653 / 476 | 385 / 359 | 289 / 296 |
+
+| tok/s in total, requests sent at once | 1 | 2 | 4 | 8 | run side by side | highest engine VRAM |
+|---|---|---|---|---|---|---|
+| standard, 2 GiB KV pool | 315 | 513 | 518 | 511 | 2 | 27.1 GiB |
+| 8-bit build, 1.75 GiB | 395 | 615 | 633 | 632 | 2 | 25.1 GiB |
+| 8-bit build, 4 GiB | 408 | 612 | 940 | 917 | 4 to 5 | 26.8 GiB |
+
+First token of a new prompt (8-bit build, 2026-12-04): 0.15 s at 2,059 tokens, 0.44 s at 8,221, 1.13 s at 20,526, 1.79 s at 32,748,
+2.76 s at 50,055. The first start took 153 s, later ones about 92 s.
 
 ## The 8-bit build (MXFP8 attention, output matrix and draft)
 
@@ -141,6 +169,7 @@ Function checks, images and two sleep/wake rounds pass with both.
 |---|---|
 | `install.sh`, `fetch_wheel.py` | build `venv-qwen4` from the wheel in the official image, then `apply.sh` |
 | `build_mx8.py`, `build_draft_mx8.py` | build the 8-bit checkpoints |
+| `bench.py` | the benchmark behind the picture: tasks, reading, parallel requests, function checks |
 | `apply.sh`, `patches/` | 01 token embedding in pinned host RAM (-0.95 GiB VRAM), 02 vision tower offload, 03 version string, 04 pin the n-gram table at its real size (torch's pinned allocator rounds up to a power of two, +7 GiB RAM), 05 b12x with the unquantized MTP experts, 06 sleep level 2 keeps the n-gram table in RAM, 07 free cached VRAM after the wake reload, 08 W4A4 experts keep the right half order after a wake (without it the model writes nonsense), 09 free 1,920 MiB of expert scales after a wake, 10 hand out the layer states a DFlash draft needs, 11 QSA ring width for 7 drafts (12 does not divide the block size), 12 quantized output matrix (`lm_head` in MXFP8), 13 thinking controls: `reasoning_effort` medium, minimal and max, and thinking off next to an effort, which Qwen4's encoder answers with an error |
 | `precompile.sh` | build FlashInfer's sm_120 MoE kernel; needs `--yes`, took the box down on 2026-12-04 (read its header). Not needed for `MOE_BACKEND=b12x` |
 | `precompile_topk.sh` | build FlashInfer's `topk` and `sampling` (needed for DFlash2) on the CPU, one job, 10 GB cap, ~14 min. Without it the first DFlash2 start compiles them |
