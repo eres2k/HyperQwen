@@ -6,9 +6,13 @@
 #
 # Knobs (environment; defaults in brackets):
 #   MODEL          checkpoint directory (required)
-#   MAX_LEN        context window [65536]. The model goes to 1M; KV is ~11 KiB per token at fp8.
+#   CONTEXT        128k [128k] or 256k: sets MAX_LEN and KV_MEM together (below). Setting either yourself wins.
+#                  One request needs about 1.05 GiB + 10.3 KiB per token of MAX_LEN in the KV pool at fp8 (vLLM's
+#                  own figures, measured 2026-12-05): 2.35 GiB for 128k, 3.64 GiB for 256k, 11.4 GiB for the full 1M.
+#   MAX_LEN        context window [131072 / 262144]. The model goes to 1M.
 #   MAX_SEQS       concurrent requests [8]
-#   KV_MEM         KV pool in bytes [2147483648]; empty = size it from GPU_UTIL
+#   KV_MEM         KV pool in bytes [3 GiB for 128k, 4 GiB for 256k]; empty = size it from GPU_UTIL.
+#                  Each running request reserves about 0.8 GiB however short it is: 3 GiB runs about three at once (calculated).
 #   KV_DTYPE       fp8 [fp8] or bfloat16. nvfp4 needs FlashInfer's CAKE sources on sm_120,
 #                  which only the vllm-openai:qwen4 image carries.
 #   SPEC           mtp [mtp] = the checkpoint's own MTP head; dflash2 = the separate block drafter in
@@ -45,10 +49,15 @@ resolve_vllm_key
 resolve_bind_host
 
 PORT=${PORT:-18020}
-MAX_LEN=${MAX_LEN:-65536}
+case "${CONTEXT:-128k}" in
+  128k) CTX_LEN=131072; CTX_KV=3221225472 ;;   # 3 GiB: one 128k request needs 2.35 GiB
+  256k) CTX_LEN=262144; CTX_KV=4294967296 ;;   # 4 GiB: one 256k request needs 3.64 GiB
+  *) echo "start_qwen4: CONTEXT=$CONTEXT (128k or 256k; or set MAX_LEN and KV_MEM)" >&2; exit 1 ;;
+esac
+MAX_LEN=${MAX_LEN:-$CTX_LEN}
 MAX_SEQS=${MAX_SEQS:-8}
 GPU_UTIL=${GPU_UTIL:-0.90}
-KV_MEM=${KV_MEM-2147483648}
+KV_MEM=${KV_MEM-$CTX_KV}
 KV_DTYPE=${KV_DTYPE:-fp8}
 CHUNK=${CHUNK:-4096}
 

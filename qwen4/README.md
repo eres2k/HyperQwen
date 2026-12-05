@@ -33,11 +33,12 @@ Ready after about 100 s (the first start builds one more kernel, about a minute)
 listens on this machine only; `openssl rand -hex 24 > api_key.txt` sets a key and opens it to the network. All knobs are in the
 header of `start_qwen4.sh`.
 
-- **The card should be free.** The engine takes 26 GiB after the start and up to 27 GiB in use. If other programs need the card too, use the
-  8-bit build. `KV_MEM` cannot go much lower: the pool has to hold one full window (`MAX_LEN`).
-- **Several users:** only two requests run side by side, the others wait, because each one takes almost half of the KV pool however
-  short it is. With the 8-bit build there is room for more: `KV_MEM=4294967296` (4 GiB) runs four at once, 940 instead of 630 tok/s in
-  total, with 26.8 GiB of VRAM.
+- **Context: 128k tokens by default, `CONTEXT=256k` for twice that.** The card should be free: the engine needs up to 28 GiB at 128k
+  and 29 GiB at 256k, the 8-bit build 26 and 27 GiB (see [Context length](#context-length)). If other programs need the card too,
+  use the 8-bit build.
+- **Several users:** each running request reserves about 0.8 GiB of the KV pool however short it is, so the default 3 GiB runs about
+  three at once (calculated) and the others wait. More pool, more at once: with 4 GiB and a 64k window the 8-bit build ran four,
+  940 instead of 630 tok/s in total.
 - **Measure it yourself:** `python3 qwen4/bench.py` while the server runs (about 2 minutes).
 - **Images:** `VISION=1` turns them on, `MM_IMAGES=4` allows four per request instead of one.
 - **Without the draft:** leave out `SPEC` and `DRAFT_MODEL` (and `precompile_topk.sh`). The model's own MTP head drafts then:
@@ -75,7 +76,7 @@ no download for it, you build it from the files of the quick start (CPU only, un
 venv-qwen4/bin/python qwen4/build_mx8.py       models/qwen4-nvfp4a16 models/qwen4-mx8
 venv-qwen4/bin/python qwen4/build_draft_mx8.py models/qwen4-dflash2  models/qwen4-dflash2-mx8
 
-MODEL=$PWD/models/qwen4-mx8 SPEC=dflash2 DRAFT_MODEL=$PWD/models/qwen4-dflash2-mx8 VISION=1 KV_MEM=1879048192 \
+MODEL=$PWD/models/qwen4-mx8 SPEC=dflash2 DRAFT_MODEL=$PWD/models/qwen4-dflash2-mx8 VISION=1 \
 EXTRA_ARGS="--kernel-config.linear_backend_per_quant.mxfp8 marlin" bash qwen4/start_qwen4.sh
 ```
 
@@ -90,7 +91,27 @@ Do not leave out `EXTRA_ARGS`: these layers must run on Marlin, the b12x MXFP8 k
 | 8 requests at once, tok/s in total | 443 | 464 |
 | German answers with a foreign word, of 400 | 56 | 59 |
 
-`KV_MEM=1879048192` (1.75 GiB) holds 67,238 tokens, one full 65,536-token window. A wake takes about 67 s.
+A wake from sleep level 2 takes about 67 s.
+
+## Context length
+
+`CONTEXT` sets the window (`MAX_LEN`) and the KV pool (`KV_MEM`) together; set either of them yourself to override it. In the
+pool, one request needs about 1.05 GiB plus 10.3 KiB per token of `MAX_LEN` (fp8 KV; from vLLM's own figures for 64k, 488k
+and 1M windows).
+
+| | window | KV pool | VRAM, BF16 attention | VRAM, 8-bit build |
+|---|---|---|---|---|
+| default | 131,072 | 3 GiB | 28.1 GiB | 26.3 GiB |
+| `CONTEXT=256k` | 262,144 | 4 GiB | 29.1 GiB | 27.3 GiB |
+| `MAX_LEN=65536 KV_MEM=1879048192` | 65,536 | 1.75 GiB | 26.9 GiB | 25.1 GiB |
+| longest measured | 488,320 | 5.87 GiB | | 29.2 GiB |
+
+VRAM is the highest use while serving: the model, its working memory and the pool. The rows for 128k and 256k are calculated from
+the measured ones. The last row was measured on 2026-12-05 with `MAX_LEN=488320 KV_MEM=6300000000`, with 1.7 GiB of the card used by
+other programs (the longest window that fit then; an empty card would take about 650k, calculated): a
+code word hidden at 40 % of a 483,154-token text came back right, after 27 s of reading (about 17,600 tokens/s); a second question
+about the same text started answering after 0.33 s, because the text was cached. The full 1M window would need an 11.4 GiB pool
+and does not fit next to the model on 32 GB.
 
 Tried and left out:
 
