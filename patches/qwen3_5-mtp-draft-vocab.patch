@@ -15,13 +15,13 @@ Validated against vLLM 0.28.0.
 Kind: feature
 What: vocab-truncated draft head for MTP
 Upstream: none
-Cut-against: 0.34.0: #51012's vllm/models/qwen3_5/nvidia/mtp.py carries the same draft head
+Cut-against: 0.34.0
 Retires-when: upstreamed
 
---- exported from 6cc96aea8 (qwen3_5-mtp-draft-vocab); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from 15c3a017d6 (qwen3_5-mtp-draft-vocab); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/model_executor/models/qwen3_5_mtp.py b/model_executor/models/qwen3_5_mtp.py
-index b895b58c0..2142457f3 100644
+index b895b58c0a..2142457f39 100644
 --- a/model_executor/models/qwen3_5_mtp.py
 +++ b/model_executor/models/qwen3_5_mtp.py
 @@ -90,6 +90,26 @@
@@ -94,7 +94,7 @@ index b895b58c0..2142457f3 100644
                      name = name.replace("mtp.", "model.")
                  elif "embed_tokens" in name:
 diff --git a/models/qwen3_5/nvidia/mtp.py b/models/qwen3_5/nvidia/mtp.py
-index e4075e804..a904ecafa 100644
+index 447e3ad10c..4a7f2cc8d3 100644
 --- a/models/qwen3_5/nvidia/mtp.py
 +++ b/models/qwen3_5/nvidia/mtp.py
 @@ -70,6 +70,26 @@

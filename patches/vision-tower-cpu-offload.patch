@@ -5,13 +5,13 @@ VLLM_VISION_CPU_OFFLOAD_GB is a dedicated tower-only budget. It uses UVAOffloade
 Kind: local
 What: Qwen3 vision tower bulk weights in host RAM
 Upstream: none
-Cut-against: 0.34.0 (applied unchanged from the 0.33.0 cut)
+Cut-against: 0.34.0
 Retires-when: stays
 
---- exported from a8b131ec2 (vision-tower-cpu-offload); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from 9f104d7eb7 (vision-tower-cpu-offload); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/model_executor/models/qwen3_vl.py b/model_executor/models/qwen3_vl.py
-index 5779e4477..1a498833e 100644
+index 5779e44773..1a498833e3 100644
 --- a/model_executor/models/qwen3_vl.py
 +++ b/model_executor/models/qwen3_vl.py
 @@ -48,6 +48,7 @@

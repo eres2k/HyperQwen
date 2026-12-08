@@ -12,13 +12,13 @@ this a cached graph from a run without the flag fails with
 Kind: local
 What: register this repo's env knobs in `envs.py`
 Upstream: none
-Cut-against: 0.34.0 (applied unchanged from the 0.33.0 cut)
+Cut-against: 0.34.0
 Retires-when: stays while the knobs exist
 
---- exported from bce552454 (speed-knobs-envs); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from 2890cbc621 (speed-knobs-envs); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/envs.py b/envs.py
-index 570219ead..b00d6d803 100644
+index 570219ead7..b00d6d8031 100644
 --- a/envs.py
 +++ b/envs.py
 @@ -201,6 +201,36 @@

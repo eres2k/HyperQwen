@@ -32,13 +32,13 @@ Apply from the repo root:
 Kind: feature
 What: split-KV verify attention on FLASH_ATTN with query-row tiling
 Upstream: none
-Cut-against: 0.34.0 (applied unchanged from the 0.33.0 cut)
+Cut-against: 0.34.0
 Retires-when: upstreamed
 
---- exported from 2e0aa9aac (spec-decode-attn); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from b5ce3f00b0 (spec-decode-attn); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/envs.py b/envs.py
-index 9837f6a2d..570219ead 100644
+index 9837f6a2d1..570219ead7 100644
 --- a/envs.py
 +++ b/envs.py
 @@ -188,6 +188,10 @@
@@ -63,7 +63,7 @@ index 9837f6a2d..570219ead 100644
      "VLLM_RANDOMIZE_DP_DUMMY_INPUTS": lambda: (
          os.environ.get("VLLM_RANDOMIZE_DP_DUMMY_INPUTS", "0") == "1"
 diff --git a/v1/attention/backends/flash_attn.py b/v1/attention/backends/flash_attn.py
-index 2a8391cc8..9ea848a80 100755
+index 2a8391cc87..9ea848a801 100755
 --- a/v1/attention/backends/flash_attn.py
 +++ b/v1/attention/backends/flash_attn.py
 @@ -1434,6 +1434,37 @@
@@ -166,7 +166,7 @@ index 2a8391cc8..9ea848a80 100755
 +            cu_seqlens_q.shape[0] - 1, max_seqlen_q)
 diff --git a/v1/attention/ops/spec_decode_attn.py b/v1/attention/ops/spec_decode_attn.py
 new file mode 100644
-index 000000000..54e6e11c9
+index 0000000000..54e6e11c96
 --- /dev/null
 +++ b/v1/attention/ops/spec_decode_attn.py
 @@ -0,0 +1,204 @@

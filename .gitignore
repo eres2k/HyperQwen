@@ -7,6 +7,7 @@ models/
 profiles/
 qwen.log
 venv/
+venv-qwen4/
 drafter/data/
 drafter/runs/
 .env
@@ -23,5 +24,4 @@ fa2/python/**/*.so
 # Turing launcher server logs
 /logs/
 # Qwen4: its own venv, the downloaded vLLM layer and wheel
-venv-qwen4/
 qwen4-5090/.build/

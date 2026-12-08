@@ -62,13 +62,13 @@ failed on 0.28 is gone. Mechanisms 2 and 3 below still apply. To be proven by bo
 Kind: feature
 What: int4 per-token-head KV cache with the DFlash2 drafter
 Upstream: none
-Cut-against: 0.34.0 (applied unchanged from the 0.33.0 cut)
+Cut-against: 0.34.0
 Retires-when: upstreamed
 
---- exported from 0aa912388 (int4-kv-per-token-head); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from e5bfcc547f (int4-kv-per-token-head); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/v1/attention/ops/int4_per_token_head.py b/v1/attention/ops/int4_per_token_head.py
-index 3567f49d9..68ef5348a 100644
+index 3567f49d95..68ef5348a4 100644
 --- a/v1/attention/ops/int4_per_token_head.py
 +++ b/v1/attention/ops/int4_per_token_head.py
 @@ -386,6 +386,9 @@
@@ -129,7 +129,7 @@ index 3567f49d9..68ef5348a 100644
  
      out_f = single_rht(out.float(), inverse=True) / rht_norm
 diff --git a/v1/attention/ops/triton_unified_attention.py b/v1/attention/ops/triton_unified_attention.py
-index 3cb96878b..a9bf11012 100644
+index 3cb96878b1..a9bf110122 100644
 --- a/v1/attention/ops/triton_unified_attention.py
 +++ b/v1/attention/ops/triton_unified_attention.py
 @@ -996,9 +996,6 @@

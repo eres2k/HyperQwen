@@ -74,13 +74,13 @@ branch was taken there. The int4 profile then padded the five drafter layers at 
 Kind: fix
 What: promote a draft SW layer's block to a divisor of the primary block instead of padding its page
 Upstream: none yet (upstream pads)
-Cut-against: 0.34.0 (applied unchanged from the 0.33.0 cut)
+Cut-against: 0.34.0: #61183 moved the planning code to v1/core/kv_cache_planning.py; hunks unchanged
 Retires-when: upstream PR
 
---- exported from feb1091cf (hybrid-sw-block-promote); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from 9e56f8c69c (hybrid-sw-block-promote); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/v1/core/kv_cache_planning.py b/v1/core/kv_cache_planning.py
-index a33b7d56a..3811c8f2f 100644
+index a33b7d56ab..3811c8f2ff 100644
 --- a/v1/core/kv_cache_planning.py
 +++ b/v1/core/kv_cache_planning.py
 @@ -389,6 +389,148 @@

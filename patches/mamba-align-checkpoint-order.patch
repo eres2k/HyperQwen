@@ -79,13 +79,13 @@ Written against vLLM 0.27.1.
 Kind: fix
 What: keep reachable Mamba state snapshots alive until request end (fork #52)
 Upstream: vllm #45238 (not merged)
-Cut-against: 0.34.0 (applied unchanged from the 0.33.0 cut)
+Cut-against: 0.34.0
 Retires-when: check against upstream #52789 (internal prefill checkpoints, in 0.29) at each pin
 
---- exported from 80ae79612 (mamba-align-checkpoint-order); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from f0bc824db2 (mamba-align-checkpoint-order); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/v1/core/single_type_kv_cache_manager.py b/v1/core/single_type_kv_cache_manager.py
-index de7736a48..fa772073a 100644
+index de7736a483..fa772073a1 100644
 --- a/v1/core/single_type_kv_cache_manager.py
 +++ b/v1/core/single_type_kv_cache_manager.py
 @@ -1,7 +1,16 @@

@@ -25,13 +25,14 @@ hunks follow them; the logic is unchanged.
 Kind: feature
 What: opt-in return_progress on streaming chat/completions; SSE chunks carry prompt_progress (total/cache/processed/time_ms) while the prompt prefills
 Upstream: vllm #40371 (open)
-Cut-against: 0.34.0: num_computed_tokens sits after the new watermarking field
+Cut-against: 0.34.0: #55226 moved the pooling early return above the stream interval; num_computed_tokens rides on it
+  there
 Retires-when: the pin that carries #40371
 
---- exported from 07773b75b (vllm-pr40371-prompt-progress); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from dca0031c00 (vllm-pr40371-prompt-progress); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/entrypoints/openai/chat_completion/protocol.py b/entrypoints/openai/chat_completion/protocol.py
-index 4bb502b7d..eee4e8e8b 100644
+index 4bb502b7db..eee4e8e8b9 100644
 --- a/entrypoints/openai/chat_completion/protocol.py
 +++ b/entrypoints/openai/chat_completion/protocol.py
 @@ -36,7 +36,11 @@
@@ -72,7 +73,7 @@ index 4bb502b7d..eee4e8e8b 100644
  
      @model_validator(mode="before")
 diff --git a/entrypoints/openai/chat_completion/serving.py b/entrypoints/openai/chat_completion/serving.py
-index 90f5af42d..4c32b3924 100644
+index 90f5af42dc..4c32b3924d 100644
 --- a/entrypoints/openai/chat_completion/serving.py
 +++ b/entrypoints/openai/chat_completion/serving.py
 @@ -47,6 +47,7 @@
@@ -121,7 +122,7 @@ index 90f5af42d..4c32b3924 100644
                  # the result_generator, it needs to be sent as the FIRST
                  # response (by the try...catch).
 diff --git a/entrypoints/openai/completion/protocol.py b/entrypoints/openai/completion/protocol.py
-index c2f6bb50b..d27e4b6e9 100644
+index c2f6bb50b7..d27e4b6e96 100644
 --- a/entrypoints/openai/completion/protocol.py
 +++ b/entrypoints/openai/completion/protocol.py
 @@ -22,7 +22,11 @@
@@ -162,7 +163,7 @@ index c2f6bb50b..d27e4b6e9 100644
      # without the per-chunk serialization overhead.
      system_fingerprint: str | None = None
 diff --git a/entrypoints/openai/completion/serving.py b/entrypoints/openai/completion/serving.py
-index e80979686..b5517ed1a 100644
+index e80979686c..b5517ed1a3 100644
 --- a/entrypoints/openai/completion/serving.py
 +++ b/entrypoints/openai/completion/serving.py
 @@ -35,6 +35,7 @@
@@ -216,7 +217,7 @@ index e80979686..b5517ed1a 100644
                      num_cached_tokens = res.num_cached_tokens
                      first_iteration = False
 diff --git a/entrypoints/serve/engine/protocol.py b/entrypoints/serve/engine/protocol.py
-index ef1592199..3073855c6 100644
+index ef15921996..3073855c6a 100644
 --- a/entrypoints/serve/engine/protocol.py
 +++ b/entrypoints/serve/engine/protocol.py
 @@ -76,6 +76,24 @@
@@ -245,7 +246,7 @@ index ef1592199..3073855c6 100644
      message: str
      type: str
 diff --git a/outputs.py b/outputs.py
-index 2149cf7df..c9d2a9f3b 100644
+index 2149cf7df5..c9d2a9f3be 100644
 --- a/outputs.py
 +++ b/outputs.py
 @@ -180,6 +180,7 @@
@@ -265,7 +266,7 @@ index 2149cf7df..c9d2a9f3b 100644
          self.ec_transfer_params = ec_transfer_params
  
 diff --git a/sampling_params.py b/sampling_params.py
-index c6e04c3ab..8447b8b4d 100644
+index c6e04c3ab4..8447b8b4dc 100644
 --- a/sampling_params.py
 +++ b/sampling_params.py
 @@ -388,6 +388,9 @@
@@ -295,7 +296,7 @@ index c6e04c3ab..8447b8b4d 100644
  
      def __post_init__(self) -> None:
 diff --git a/v1/core/sched/scheduler.py b/v1/core/sched/scheduler.py
-index c23f60cb5..f86fd7459 100644
+index c23f60cb56..f86fd74598 100644
 --- a/v1/core/sched/scheduler.py
 +++ b/v1/core/sched/scheduler.py
 @@ -2499,8 +2499,18 @@
@@ -336,7 +337,7 @@ index c23f60cb5..f86fd7459 100644
                  assert prompt_token_id_logprobs is None
  
 diff --git a/v1/engine/__init__.py b/v1/engine/__init__.py
-index 86bb29edd..96f39c8c5 100644
+index 86bb29eddb..96f39c8c50 100644
 --- a/v1/engine/__init__.py
 +++ b/v1/engine/__init__.py
 @@ -284,6 +284,7 @@
@@ -348,7 +349,7 @@ index 86bb29edd..96f39c8c5 100644
      routed_experts: np.ndarray | None = None
      # The number of NaNs in logits.
 diff --git a/v1/engine/output_processor.py b/v1/engine/output_processor.py
-index a17fb259c..a4c9871e6 100644
+index a17fb259c0..a4c9871e69 100644
 --- a/v1/engine/output_processor.py
 +++ b/v1/engine/output_processor.py
 @@ -363,6 +363,7 @@
@@ -410,7 +411,7 @@ index a17fb259c..a4c9871e6 100644
                  if streaming_chunk_boundary:
                      request_output.finished = False
 diff --git a/v1/metrics/stats.py b/v1/metrics/stats.py
-index 20c754be3..974fec40f 100644
+index 20c754be34..974fec40f8 100644
 --- a/v1/metrics/stats.py
 +++ b/v1/metrics/stats.py
 @@ -522,9 +522,10 @@

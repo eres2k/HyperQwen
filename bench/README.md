@@ -36,12 +36,20 @@ none, and the `.sh` scripts ask `/v1/models`. The `.sh` measurements take `PORT`
 | file | kind | needs | exit | what it does |
 |---|---|---|---|---|
 | `act_calib.py` | measurement | GPU, model | 0 | Error that int8 activations add to each linear layer. Picks `INT8_LAYERS`. |
+| `test_qwen4_w4_calibrate.py` | test | CPU, Python stdlib | 0 or 1 | W4 calibration token coverage, collector window sizes and save handshake. |
+| `qwen4/bench/check_dflash_null_block.py` (from repo root) | test | idle Qwen4 DFlash2 server, see script for reference TP2 profile | 0, 1 or 2 | Sample 16 output tokens beyond the draft window and check for the token-zero run. |
+| `qwen4/bench/test_docker_entrypoint.sh` (from repo root) | test | CPU, bash | 0 or 1 | The Qwen4 image's entrypoint against a stub `hf`, a stub Hub listing and a stub `df`: what it asks the Hub and fetches, the revision in its mark, a fetch that is cut short or lacks a file, a disk that is too small, `MODEL` and `DRAFT`, a stop during the fetch. The image build runs it. |
+| `qwen4/bench/test_gdn_null_state.py` (from repo root) | test | installed Qwen4 track and a CUDA GPU | 0 or 1 | GDN prefill state scatter with padded and live rows in a strided cache. Skips when CUDA is unavailable. |
+| `qwen4/bench/test_lm_head_screen_tp.py` (from repo root) | test | CPU, installed Qwen4 track | 0 or 1 | Target screen selection for an unsharded and a tensor-parallel LM head. |
+| `qwen4/bench/test_spec_adapt.py` (from repo root) | test | CPU, installed Qwen4 track | 0 or 1 | Draft-count rule of `spec-adapt-k`: it follows a text's acceptance, a request's counts do not depend on earlier requests, and the requests of a step share a count. |
 | `test_draft_vocab_stats.py` | test | image, no GPU | 0 or 1 | Offline draft-vocab script tables, held-out corpus coverage, read-only statistics and ordinary ID-list head construction. |
 | `test_gdn_checkpoint_safety.py` | test | CPU, patched vLLM source | 0 or 1 | Default-off GDN dispatch, retention/allocation guards and final-checkpoint geometry. |
 | `test_gdn_multi_checkpoint.py` | test | image, no GPU | 0 or 1 | Real periodic state allocation, worker metadata, hash publication and deep-divergence cache lookup; metadata-only, no model inference. |
 | `test_gdn_checkpoint_export.py` | test | image; GPU optional | 0 or 1 | Exact convolution histories and bounded multi-export plans; `--device cuda:0` checks actual FLA states and resumed suffixes. |
 | `test_gdn_checkpoint_model.py` | test, run by hand | two GPUs, cached model/drafter | 0 or 1 | Fresh-process enabled/default-off comparison with configurable chunk/material/shared lengths (default 2048/2000/1200); `--require-off-miss` demands a real extra cache hit, identical outputs and actual exports. |
 | `test_dflash_context_capacity.py` | test | image, no GPU | 0 or 1 | DFlash constructor rejects oversized target contexts and reserves its fixed lookahead without rewriting draft configuration. |
+| `test_turing_log_rotation.py` | test | CPU | 0 or 1 | Dashboard log replacement/truncation discards stale partial lines and reads new request progress from the start. |
+| `test_turing_request_ids.py` | test | CPU | 0 or 1 | External request IDs, including hyphenated caller IDs, stay distinct and join all progress phases with randomization enabled or disabled. |
 | `test_doctor.py` | test | CPU, bash | 0 or 1 | Doctor health failures, configuration-pipeline failures and redacted output. |
 | `api_smoke.py` | smoke test, run by hand | server | 0 if all 12 features pass, 2 if no request reaches a server, else 1 | Request-level API features: logprobs, n, stop, seeds, structured output, penalties, streaming, thinking. |
 | `bugb_sweep.py` | reproducer | server, model | 0, or 1 if a length is broken | The prompt lengths you give, against the broken-length defect (gotcha 37). |
@@ -50,6 +58,7 @@ none, and the `.sh` scripts ask `/v1/models`. The `.sh` measurements take `PORT`
 | `concurrent_collapse.py` | reproducer | server | 0, or 1 if a trial collapsed or a request errored | The "!!!!" collapse from #208. |
 | `demo/` | demo | Node | n/a | The canvas renderer for the README video. See `demo/README.md`. |
 | `demo_capture.py` | demo | server, frozen LABD corpus | 0, 2 if the corpus is missing, blank or too short | Records one lane of the demo video: each token and the time it arrived. |
+| `ekv_stress.py` | measurement | server, `nvidia-smi` on the same box | 0, 1 if a request failed, 2 if telemetry is unavailable | Three rounds of four requests at once (two ~58k-token prompts, an 8-image prompt, a long answer), a second turn of the long prompts, then 16 requests at concurrency 4. Prints errors, peak card MiB, peak KV usage and turn-2 cached share; the load behind docs/vllm-0.34.md's extensible KV cache table. |
 | `test_demo_corpus.py` | test | CPU | 0 or 1 | The demo rejects invalid corpora before requests and sends the frozen document to the copy task. |
 | `harness.py` | library | CPU | n/a | How the scripts reach the server: the key, the URL, the model, the request, the stream and `/metrics`. For the bash scripts, `python3 bench/harness.py spec` prints the drafts and accepted-token counters and `model` the served name. |
 | `interleave_dose.py` | measurement | server | 0 | Prefix reuse against a dose of interleaved traffic, with the single-conversation control. |
@@ -79,11 +88,19 @@ none, and the `.sh` scripts ask `/v1/models`. The `.sh` measurements take `PORT`
 | `test_bench_sse_keepalive.py` | test | image | 0 or 1 | `vllm bench serve` against a server that sends an SSE keep-alive. |
 | `test_conc_ladder_salt.py` | test | CPU | 0 or 1 | `conc_ladder.py --salt` against a stub server: the same prompts on a second run, and the prefix-cache hit reported. |
 | `test_chat_hardening.py` | test | CPU | 0 or 1 | Explicit/default template scope, path deduplication and help without writes. |
+| `test_fetch_fast_variant.py` | test | Linux CPU | 0 or 1 | Offline fast-shard relinking after base repair, atomic publication interruption/resume, and unchanged base bytes/shared inodes. |
 | `test_gdn_ba_lora.py` | test | image | 0 or 1 | CPU/source check of the GDN projection gate and LoRA dispatch, plain padding numerics and fake output shapes. |
 | `test_fa2_slab_plan.py` | test | CPU | 0 or 1 | Bounded K/V slab coverage, causal alignment and fixed workspace size. |
 | `test_fa2_slab_dispatch.py` | test | CPU | 0 or 1 | Opt-in dispatch, workspace sharing and fallback for decode, capture and unsupported inputs. |
 | `test_fa2_slab_gpu.py` | kernel test | sm86 GPU, installed PTH/vLLM/FA2 | 0 or 1 | Explicit `--allow-gpu`: slab attention against full FA2 and FP32, including paged layouts and stable LSE merging; `--benchmark` adds timings. See [the adapter notes](../pthfa/LOCAL_CHANGES.md). |
+| `test_stream_probes.py` | test | CPU | 0 or 1 | Completed SSE/usage/text requirements for Turing and CMP probes; reasoning TTFT, empty chunks, stream errors and clock steps. |
+| `../scripts/bench_turing.py` | bench | running server | 0 success; 1 failed stream; 2 invalid input | Prompt/decode rates from complete measured streams. |
+| `../opt-170hx/bench_stream_probe.py`, `bench_multi_probe.py` | bench | running server | 0 success; 1 failed stream; 2 invalid counts | Exact-token single/concurrent streams; partial failures return nonzero. |
+| `test_benchmark_probe_headers.py` | test | image, CPU/aiohttp | 0 or 1 | Real HTTP header precedence for tokenizer alignment and speculative/diffusion scrapes, including mixed casing, environment fallback and unchanged failure contracts. |
+| `test_metrics_unguarded.py` | test | image, CPU | 0 or 1 | `/metrics` needs the API key unless `VLLM_METRICS_UNGUARDED=1`, which opens it and nothing else (#472). |
 | `test_harness.py` | test | CPU, bash | 0 or 1 | `harness.py` against a stub server, including refusal of SSE streams closed before `[DONE]`. Its key chain is checked against `resolve_api_key.sh`. |
+| `test_int8_overrides.py` | test | CPU; vLLM for additional matcher checks | 0 or 1 | Check the int8 config override, refusal cases and Python regex search semantics, including inline flags. With vLLM installed, verify which layers receive the override through its compressed-tensors matcher. |
+| `test_int8_knob.sh` | test | CPU, bash, tar | 0 or 1 | Check the launchers' int8 override, W4A16 fallback and NVRTC library path against a stub server command. |
 | `test_kv_cache_seat_budget.py` | test | image | 0 or 1 | The KV cache seat budget line (`kv-cache-seat-budget.patch`) against historical pool geometries and the launcher prediction, with the installed vLLM spec classes and current async/synchronous admission caps. |
 | `test_kvarn_recycled_pages.py` | test | image | 0 or 1 | KVarN's recycled-page drop (#208). |
 | `test_labd_bench_clock.py` | test | CPU | 0 or 1 | `labd_bench.py` against a stub server, with the wall clock stepped back: TTFT and decode rate as the stub served them. |
@@ -91,17 +108,23 @@ none, and the `.sh` scripts ask `/v1/models`. The `.sh` measurements take `PORT`
 | `test_long_corpus.py` | test | CPU | 0 or 1 | Explicit/checkout/fallback source selection without importing vLLM, missing-source/cohort refusals and byte-preserved frozen heads. |
 | `test_lookup_kernels.py` | kernel test | GPU | 0 or 1 | The LABD kernels against a Python reference. |
 | `test_marlin_int8_asym.py` | kernel test | GPU | 0 or 1 | Marlin W4A8-INT8 with zero points against W4A16. |
+| `test_turing_devices.py` | test | CPU, bash | 0 or 1 | Auto-TP follows the engine-visible CUDA device count; explicit TP overrides and context defaults are preserved. |
 | `test_request_metrics.py` | test | CPU, bash | 0 or 1 | All launchers retain timing/usage metrics without speculation; active MTP/DFlash profiles keep summary/detailed acceptance metrics. |
+| `../lsa/tests/check_cache_ownership.py` | test | image; GPU optional | 0 or 1 | Cached-prefix fork isolation, page-rounded bucket allocation and layout negotiation; `--device cuda` also checks actual sparse-read outputs. |
 | `test_model_verification.py` | test | CPU | 0 or 1 | Model verification, selection and redacted effective-model diagnostics. Cuts a heredoc out of `verify.sh`. |
 | `test_alt_wsl_gpu_util.sh` | test | CPU, bash, tar | 0 or 1 | `single-user/alternative.sh` defaults `GPU_UTIL` to 0.95 natively and 0.93 under WSL2 (vLLM sees 22.75 GiB of a 3090 there, #401); an explicit value wins in both. Faked with `WSL_DISTRO_NAME`, stub `vllm`, `PRINT_ARGV=1`. |
+| `test_extensible_kv_default.sh` | test | CPU, bash, tar | 0 or 1 | All three launchers pass `--disable-extensible-kv-cache` once, and nothing when `EXTRA_ARGS` names the flag (either spelling); `LSA=1` passes it once through its own arguments; batch's fp8 `GPU_UTIL` defaults to 0.93 natively. Stub `vllm`, `PRINT_ARGV=1`. |
+| `test_ekv_stress.py` | test | CPU | 0 or 1 | Run the stress client against HTTP and GPU telemetry stubs; verify absent telemetry is distinguishable from a measured zero and that failed requests still fail the run. |
 | `test_no_key_bind.sh` | test | CPU, bash, tar | 0 or 1. Skips under `/.dockerenv`. | The `--host` each launcher binds, with and without a key (#204). Cuts a block out of `verify.sh` and evaluates it. |
 | `test_offload_mamba_swa_boundaries.py` | test | image, CPU only | 0 or 1 | Actual native store masks and CPU-manager lookup retain SWA history at Mamba replay boundaries under sparse retention. |
 | `test_pin_bump.py` | test | CPU, git | 0 or 1 | Missing-pattern/co-pin rejection without partial edits; every target updated on valid bumps, future repo pins, Python-only FlashInfer pin and dry runs. |
 | `test_prefill_attn_bigpool.py` | kernel test | GPU | 0 or 1 | int32 overflow in the int8 prefill kernel on a large pool (#86). |
 | `test_prepare_crash.py` | test | torch and the prepare stack | 0 or 1 | Crash injection for the model preparation scripts (#195). Cuts a heredoc out of `docker/prepare.sh`. |
-| `test_prepare_state.py` | test | CPU | 0 or 1 | `state()` in `docker/prepare.sh` on torn files (#195). Cuts a heredoc out of `docker/prepare.sh`. |
+| `test_prepare_state.py` | test | CPU | 0 or 1 | `state()` on torn base/fast files and malformed fast index maps; offline recovery through the real fast fetcher. Cuts a heredoc out of `docker/prepare.sh`. |
 | `test_port_paths.py` | test | CPU, bash, git | 0 or 1 | Export, port drift and triage against a real checkout with spaces in its path. |
 | `test_quant_schema.py` | test | torch and the prepare stack | 0 or 1 | What `prepare/quant_schema.py` writes for every in-place quant script: the packed tensors and their scale dtype, the killed-run check, the index entries, the config group. |
+| `../scripts/check_greedy_repeatability.py` | check | running server | 0 identical; 1 differences; 2 invalid input | Repeated greedy text and complete saved-baseline comparison. |
+| `test_greedy_repeatability.py` | test | CPU | 0 or 1 | Invalid/partial baselines fail before networking; full baselines and repeatability differences retain their exit status. |
 | `test_quality_battery.py` | test | CPU | 0 or 1 | Quality CLI help/validation without optional dependencies, GSM8K sample accounting and empty-data refusal. |
 | `test_quant_scale_views.py` | test | image (CPU), GPU optional | 0 or 1 | Scale views preserve shared hybrid pages and existing scales for INT4/INT8/FP8, HND/NHD and storage offsets; PTH_FA inheritance; `--device cuda:0` also checks the actual INT8 writer. |
 | `test_replay_offload.py` | test | CPU | 0 or 1 | Replay verdicts on CPU stubs: eviction, TTFT and byte deltas, fresh/legacy counters, exact metric families and interrupted requests. |

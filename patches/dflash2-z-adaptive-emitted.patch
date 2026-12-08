@@ -1,13 +1,13 @@
 Kind: fix
 What: adaptive z counts emitted tokens, not sampling slots
 Upstream: none yet
-Cut-against: 0.34.0 (applied unchanged from the 0.33.0 cut)
+Cut-against: 0.34.0: beside #58984's dummy-run clamp; num_rejected's definition unchanged
 Retires-when: upstream PR
 
---- exported from 668d3fab8 (dflash2-z-adaptive-emitted); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from 094c792aa9 (dflash2-z-adaptive-emitted); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/v1/worker/gpu/spec_decode/dflash/speculator.py b/v1/worker/gpu/spec_decode/dflash/speculator.py
-index 15b76531d..49907ed73 100644
+index b3e080a878..763c26af58 100644
 --- a/v1/worker/gpu/spec_decode/dflash/speculator.py
 +++ b/v1/worker/gpu/spec_decode/dflash/speculator.py
 @@ -516,11 +516,12 @@
@@ -29,7 +29,7 @@ index 15b76531d..49907ed73 100644
          num_query_tokens = num_reqs * self.num_query_per_req
          max_seq_len = input_batch.seq_lens_cpu_upper_bound[:num_reqs].max().item()
 diff --git a/v1/worker/gpu/spec_decode/dflash2/speculator.py b/v1/worker/gpu/spec_decode/dflash2/speculator.py
-index 2caa8b317..ed9b1aed6 100644
+index b788b59a6d..54356bd5fb 100644
 --- a/v1/worker/gpu/spec_decode/dflash2/speculator.py
 +++ b/v1/worker/gpu/spec_decode/dflash2/speculator.py
 @@ -611,9 +611,7 @@
@@ -41,5 +41,5 @@ index 2caa8b317..ed9b1aed6 100644
 -        )
 +        self.last_num_emitted = num_sampled if num_sampled is not None else None
  
-         self._store_hidden_states(
-             num_target_tokens, last_hidden_states, aux_hidden_states
+         if aux_hidden_states:
+             hidden_states = self.model.combine_hidden_states(

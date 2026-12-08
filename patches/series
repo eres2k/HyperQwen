@@ -30,6 +30,8 @@ offload-dflash-eagle-groups.patch
 dflash2-ngram-chains.patch
 offload-wsl2-devptr.patch
 spec-decode-int4-kv-mq3d.patch
+dflash2-prewarm.patch
+marlin-tune-table.patch
 prefill-attn-int8.patch
 spec-sampler-prewarm.patch
 mamba-align-checkpoint-order.patch
@@ -58,7 +60,6 @@ qwen3_5-embed-uva.patch
 vllm-pr40371-prompt-progress.patch
 kv-cache-seat-budget.patch
 gdn-ba-pad-small-m.patch
-vllm-pr61612-flashinfer-async-barrier.patch
 dflash-context-capacity.patch
 async-mamba-kv-sizing.patch
 continuous-stream-usage.patch
@@ -71,5 +72,11 @@ flashinfer-sm75-optin.patch
 flashinfer-sm75-spec-graphs.patch
 gdn-sm75-cuda-prefill.patch
 terminal-request-progress.patch
+vllm-pr64165-flashinfer-plan-event.patch
+qwen3_5-nvidia-gated-norm-warmup.patch
+vision-tower-cpu-offload-meta.patch
+kvarn-extensible-kv-commit.patch
+wna8-int-humming-kernel.patch
+humming-explicit-input-schema.patch
 sm120-prefill-attn-tiles.patch
 qwen3_5-embed-uva-bf16.patch

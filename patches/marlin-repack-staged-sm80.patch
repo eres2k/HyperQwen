@@ -52,13 +52,13 @@ Kind: local
 What: one grow-only staging buffer for the sm80 Marlin repack (fork #27), opt-in with
   `VLLM_MARLIN_REPACK_STAGED=1`
 Upstream: none
-Cut-against: 0.34.0: #65542 removed 8-bit activations from Marlin; the staged repack drops is_a_8bit
+Cut-against: 0.34.0
 Retires-when: stays
 
---- exported from 027d0ca2e (marlin-repack-staged-sm80); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from 0fd58e6986 (marlin-repack-staged-sm80); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/model_executor/kernels/linear/mixed_precision/marlin.py b/model_executor/kernels/linear/mixed_precision/marlin.py
-index c043c16b4..fd6f30793 100644
+index c043c16b45..fd6f307938 100644
 --- a/model_executor/kernels/linear/mixed_precision/marlin.py
 +++ b/model_executor/kernels/linear/mixed_precision/marlin.py
 @@ -2,8 +2,10 @@

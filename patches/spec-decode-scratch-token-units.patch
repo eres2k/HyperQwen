@@ -95,13 +95,14 @@ VERIFICATION
 Kind: own
 What: mq3d scratch sized in tokens, not sequences (fork #46, #57)
 Upstream: none
-Cut-against: 0.34.0 (applied unchanged from the 0.33.0 cut)
+Cut-against: 0.34.0: #56148 gave upstream its own multi-query 3D path (q <= 8, not INT4) over the same scratch;
+  within-budget's plan covers both readers
 Retires-when: rides with mq3d
 
---- exported from 8cb352fa4 (spec-decode-scratch-token-units); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from 55ee3c67ca (spec-decode-scratch-token-units); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/v1/attention/backends/triton_attn.py b/v1/attention/backends/triton_attn.py
-index e358d7179..6bec31512 100644
+index e358d7179f..6bec315127 100644
 --- a/v1/attention/backends/triton_attn.py
 +++ b/v1/attention/backends/triton_attn.py
 @@ -62,6 +62,10 @@
@@ -282,7 +283,7 @@ index e358d7179..6bec31512 100644
              softmax_segm_output=softmax_segm_output,
              softmax_segm_max=softmax_segm_max,
 diff --git a/v1/attention/ops/int4_per_token_head.py b/v1/attention/ops/int4_per_token_head.py
-index a9231396b..626bc9d6c 100644
+index a9231396be..626bc9d6c0 100644
 --- a/v1/attention/ops/int4_per_token_head.py
 +++ b/v1/attention/ops/int4_per_token_head.py
 @@ -12,7 +12,30 @@
@@ -458,7 +459,7 @@ index a9231396b..626bc9d6c 100644
          softmax_segm_output=softmax_segm_output,
          softmax_segm_max=softmax_segm_max,
 diff --git a/v1/attention/ops/triton_unified_attention.py b/v1/attention/ops/triton_unified_attention.py
-index f918875bf..718f6f17e 100644
+index f918875bf1..718f6f17e0 100644
 --- a/v1/attention/ops/triton_unified_attention.py
 +++ b/v1/attention/ops/triton_unified_attention.py
 @@ -978,6 +978,8 @@

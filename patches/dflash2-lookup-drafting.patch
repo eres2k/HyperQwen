@@ -3,119 +3,14 @@ lookup-augmented drafting for DFlash2 (n-gram search over the context)
 Kind: feature
 What: lookup-augmented drafting for DFlash2 (n-gram search over the context)
 Upstream: none
-Cut-against: 0.34.0: #64357 builds the drafter's context-KV buffers from the post-load hook, after
-  Marlin repacks weight_packed, so stash_dense_kv_rows() unpacks the K/V rows at the end of load_weights;
-  #64692 refill_derived kept. #63205/DraftLogitsCache: the point-mass kernel indexes draft_logits_row().
-  DraftTokensHandler (per-request dict) slices to num_draft. GRAPH_BOTH adds the short query length to
-  CudaGraphManager.decode_max_reqs (0.34 captures one graph set per query length)
+Cut-against: 0.34.0: #64458 hoisted the runner's draft_tokens and broadcasts it only with drafts; num_draft passes
+  with it. #58984's dummy-run clamp kept beside last_num_emitted
 Retires-when: upstreamed
 
---- exported from e91c0ffa5 (dflash2-lookup-drafting); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from cee144ff0d (dflash2-lookup-drafting); regenerate with scripts/export-patch.sh, do not edit ---
 
-diff --git a/model_executor/models/qwen3_dflash.py b/model_executor/models/qwen3_dflash.py
-index 1b1804e8d..698d60e16 100644
---- a/model_executor/models/qwen3_dflash.py
-+++ b/model_executor/models/qwen3_dflash.py
-@@ -416,6 +416,37 @@
-         return hidden_states, residual
- 
- 
-+def _dense_kv_rows(attn: nn.Module) -> torch.Tensor:
-+    """Return the K/V rows of a QKV projection as a dense matrix.
-+
-+    The W4A16 DFlash2 checkpoint uses compressed-tensors for qkv_proj. In
-+    vLLM 0.28.0 that layer exposes packed weights rather than ``weight``;
-+    context-KV precomputation still needs the dense K/V rows.
-+    """
-+    qkv = attn.qkv_proj
-+    weight = getattr(qkv, "weight", None)
-+    if weight is not None and weight.dim() == 2:
-+        return weight[attn.q_size :]
-+
-+    packed, scale = qkv.weight_packed, qkv.weight_scale
-+    out_features, in_features = int(packed.shape[0]), int(qkv.input_size)
-+    bits = 32 * packed.shape[1] // in_features
-+    from compressed_tensors.compressors.pack_quantized.base import unpack_from_int32
-+
-+    quantized = unpack_from_int32(
-+        packed.data,
-+        bits,
-+        torch.Size([out_features, in_features]),
-+        packed_dim=1,
-+    )
-+    group_size = in_features // scale.shape[1]
-+    dense = (
-+        quantized.to(torch.float32)
-+        .reshape(out_features, in_features // group_size, group_size)
-+        * scale.to(torch.float32)[..., None]
-+    ).reshape(out_features, in_features)
-+    dtype = scale.dtype if scale.dtype.is_floating_point else torch.bfloat16
-+    return dense.to(dtype)[attn.q_size :]
- @support_torch_compile
- class DFlashQwen3Model(nn.Module):
-     decoder_layer_cls = DFlashQwen3DecoderLayer
-@@ -558,13 +589,26 @@
-         self._context_q_sizes = [a.q_size for a in layers_attn]
- 
-         # Quantized linear weights may use packed storage that cannot be
--        # consumed by F.linear; then each projection runs through its quant
--        # method (or the MXFP8 context projection, when there is one) and the
--        # fused buffers stay None.
-+        # consumed by F.linear. syv patch: _dense_kv_rows unpacks a
-+        # compressed-tensors W4A16 qkv_proj, so a quantized drafter keeps the one
-+        # fused GEMM as well; anything else (CPU repack, other quant formats)
-+        # runs each projection through its quant method with the fused
-+        # buffers left None.
-         kv_weight = kv_bias = None
--        if _reads_raw_weights(self._context_qkv_projs):
-+        # Dense K/V rows unpacked by stash_dense_kv_rows() at the end of load_weights, while
-+        # weight_packed is still in the checkpoint layout: since vLLM 0.34 (#64357) this
-+        # runs from the model-level post-load hook, after the quant method has repacked
-+        # weight_packed for its kernel, so unpacking it here would read the Marlin layout.
-+        dense_rows = self.__dict__.pop("_stashed_dense_kv_rows", None)
-+        if not current_platform.is_cpu() and (
-+            _reads_raw_weights(self._context_qkv_projs) or dense_rows is not None
-+        ):
-             # KV projection weights: [num_layers * 2 * kv_size, hidden_size]
--            kv_weights = [a.qkv_proj.weight[a.q_size :] for a in layers_attn]
-+            kv_weights = (
-+                dense_rows
-+                if dense_rows is not None
-+                else [a.qkv_proj.weight[a.q_size :] for a in layers_attn]
-+            )
-             kv_weight = torch.cat(kv_weights, dim=0)
-             if has_bias:
-                 kv_biases = [a.qkv_proj.bias[a.q_size :] for a in layers_attn]
-@@ -622,6 +666,19 @@
-         param = getattr(self._context_kv_proj, param_name)
-         param.weight_loader(param, rows, offset)
- 
-+    def stash_dense_kv_rows(self) -> None:
-+        """syv patch: unpack a compressed-tensors (W4A16) qkv_proj's K/V rows while the
-+        packed weights are still in checkpoint layout (call at the end of load_weights,
-+        before the quant method's process_weights_after_loading repacks them)."""
-+        layers_attn = [layer.self_attn for layer in self.layers]
-+        projs = [a.qkv_proj for a in layers_attn]
-+        if current_platform.is_cpu() or _reads_raw_weights(projs):
-+            return
-+        if not all(hasattr(p, "weight_packed") and hasattr(p, "weight_scale") for p in projs):
-+            return
-+        with torch.no_grad():
-+            self._stashed_dense_kv_rows = [_dense_kv_rows(a).clone() for a in layers_attn]
-+
-     def _build_fused_kv_buffers(self) -> None:
-         """Build fused weight buffers for precompute_and_store_context_kv.
- 
-@@ -1019,6 +1076,7 @@
-         mapper = WeightsMapper(orig_to_new_substr=orig_to_new_substr)
-         loader = AutoWeightsLoader(self)
-         loader.load_weights(model_weights.items(), mapper=mapper)
-+        self.model.stash_dense_kv_rows()
- 
-     def process_weights_after_loading(self) -> None:
-         self.model._build_fused_kv_buffers()
 diff --git a/model_executor/models/qwen3_dflash2.py b/model_executor/models/qwen3_dflash2.py
-index e68300508..4e370c90a 100644
+index e68300508a..4e370c90a7 100644
 --- a/model_executor/models/qwen3_dflash2.py
 +++ b/model_executor/models/qwen3_dflash2.py
 @@ -253,8 +253,15 @@
@@ -137,7 +32,7 @@ index e68300508..4e370c90a 100644
              quant_config=quant_config,
          )
 diff --git a/v1/worker/gpu/cudagraph_utils.py b/v1/worker/gpu/cudagraph_utils.py
-index f3304bbda..f9989a6ef 100644
+index f3304bbda8..0f37f5e94d 100644
 --- a/v1/worker/gpu/cudagraph_utils.py
 +++ b/v1/worker/gpu/cudagraph_utils.py
 @@ -57,6 +57,7 @@
@@ -148,17 +43,18 @@ index f3304bbda..f9989a6ef 100644
  
  if TYPE_CHECKING:
      from vllm.v1.worker.gpu.model_runner import GPUModelRunner
-@@ -188,6 +189,33 @@
+@@ -188,6 +189,40 @@
          }
          # Widest decode query; varlen decode graphs take 1..this many per request.
          self.decode_query_len = max(self.decode_max_reqs)
-+        # syv patch: a DFlash drafter whose checkpoint block is shorter than the verify
-+        # block (v1/worker/gpu/spec_decode/dflash2/lookup.py fills the rest from the
-+        # request's own context) schedules either length, so both need a decode graph.
-+        # Without this the short step -- the one taken on ordinary prose -- runs piecewise.
++        # A DFlash drafter whose checkpoint block is shorter than the verify block
++        # (v1/worker/gpu/spec_decode/dflash2/lookup.py fills the rest from the request's
++        # own context) schedules either length, so both need a decode graph. Without
++        # this the short step -- the one taken on ordinary prose -- runs piecewise.
 +        speculative_config = vllm_config.speculative_config
 +        if (
-+            speculative_config is not None
++            len(self.decode_max_reqs) == 1
++            and speculative_config is not None
 +            and envs.VLLM_DFLASH2_GRAPH_BOTH
 +            and envs.VLLM_DFLASH2_LOOKUP
 +        ):
@@ -171,9 +67,15 @@ index f3304bbda..f9989a6ef 100644
 +            _short = _block + (
 +                self.decode_query_len - vllm_config.num_speculative_tokens - 1
 +            )
-+            if 0 < _short < self.decode_query_len and _short not in self.decode_max_reqs:
-+                self.decode_max_reqs[_short] = self.decode_max_reqs[self.decode_query_len]
-+                self.decode_max_reqs = dict(sorted(self.decode_max_reqs.items()))
++            if 0 < _short < self.decode_query_len:
++                self.decode_max_reqs = dict(
++                    sorted(
++                        {
++                            **self.decode_max_reqs,
++                            _short: self.decode_max_reqs[self.decode_query_len],
++                        }.items()
++                    )
++                )
 +                logger.info(
 +                    "Capturing decode graphs for query lengths %s (the drafter's block "
 +                    "and the full verify block).",
@@ -183,7 +85,7 @@ index f3304bbda..f9989a6ef 100644
          # DBO supports FULL CUDA graphs only.
          self.ubatch_runner = ubatch_runner
 diff --git a/v1/worker/gpu/model_runner.py b/v1/worker/gpu/model_runner.py
-index d885b6a23..72e82627d 100644
+index d885b6a236..72e82627d1 100644
 --- a/v1/worker/gpu/model_runner.py
 +++ b/v1/worker/gpu/model_runner.py
 @@ -335,6 +335,9 @@
@@ -230,7 +132,7 @@ index d885b6a23..72e82627d 100644
              # Drafts aren't used when none were proposed this step (e.g. skip_drafts).
              if self.pp_handler is not None and num_spec_tokens > 0:
 diff --git a/v1/worker/gpu/spec_decode/dflash/speculator.py b/v1/worker/gpu/spec_decode/dflash/speculator.py
-index 139b8aab9..15b76531d 100644
+index 139b8aab90..15b76531d7 100644
 --- a/v1/worker/gpu/spec_decode/dflash/speculator.py
 +++ b/v1/worker/gpu/spec_decode/dflash/speculator.py
 @@ -6,6 +6,7 @@
@@ -340,10 +242,10 @@ index 139b8aab9..15b76531d 100644
                  self.max_model_len,
 diff --git a/v1/worker/gpu/spec_decode/dflash2/lookup.py b/v1/worker/gpu/spec_decode/dflash2/lookup.py
 new file mode 100644
-index 000000000..5d74353a2
+index 0000000000..59fb052cbe
 --- /dev/null
 +++ b/v1/worker/gpu/spec_decode/dflash2/lookup.py
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,335 @@
 +"""Lookup-augmented block drafting (LABD).
 +
 +When the tokens the model just produced already occurred earlier in this request's own
@@ -374,8 +276,8 @@ index 000000000..5d74353a2
 +
 +import torch
 +
-+from vllm.v1.worker.gpu.spec_decode.draft_logits import draft_logits_row
 +from vllm.triton_utils import tl, triton
++from vllm.v1.worker.gpu.spec_decode.draft_logits import draft_logits_row
 +
 +# Positions are packed into one int64 score as len * SCORE_STRIDE + end_index, so that
 +# "longest match, then most recent" is a single max-reduction. max_model_len < SCORE_STRIDE.
@@ -568,17 +470,15 @@ index 000000000..5d74353a2
 +        return
 +    if tl.load(use_ptr + req * num_steps + step) == 0:
 +        return
-+    # The cache row: the request state on a replicated cache, its shard row on a
-+    # batch-sharded one (vLLM 0.34 DraftLogitsCache), -1 when another rank holds it.
++    # The cache's row for this request (DraftLogitsCache.row_mapping), -1 when another
++    # rank of a batch-sharded cache holds it.
 +    row = draft_logits_row(req_state, draft_logits_row_mapping_ptr)
 +    if row < 0:
 +        return
 +    offsets = tl.arange(0, BLOCK_K)
 +    mask = offsets < top_k
 +    cache_base = (row * num_steps + step) * top_k
-+    logits_base = (
-+        draft_logits_ptr + row * draft_logits_stride_0 + step * draft_logits_stride_1
-+    )
++    logits_base = draft_logits_ptr + row * draft_logits_stride_0 + step * draft_logits_stride_1
 +    old = tl.load(cached_candidate_ptr + cache_base + offsets, mask=mask)
 +    tl.store(logits_base + old, -float("inf"), mask=mask)
 +    token = tl.load(draft_tokens_ptr + req * draft_tokens_stride + step)
@@ -682,7 +582,7 @@ index 000000000..5d74353a2
 +        num_warps=1,
 +    )
 diff --git a/v1/worker/gpu/spec_decode/dflash2/speculator.py b/v1/worker/gpu/spec_decode/dflash2/speculator.py
-index e0d12efca..442b1a440 100644
+index e0d12efcab..442b1a4400 100644
 --- a/v1/worker/gpu/spec_decode/dflash2/speculator.py
 +++ b/v1/worker/gpu/spec_decode/dflash2/speculator.py
 @@ -1,12 +1,15 @@
@@ -1179,7 +1079,7 @@ index e0d12efca..442b1a440 100644
 +            num_warps=1,
 +        )
 diff --git a/v1/worker/gpu/spec_decode/utils.py b/v1/worker/gpu/spec_decode/utils.py
-index f60ac4154..2f9a807ab 100644
+index f60ac4154c..2f9a807ab2 100644
 --- a/v1/worker/gpu/spec_decode/utils.py
 +++ b/v1/worker/gpu/spec_decode/utils.py
 @@ -81,8 +81,14 @@

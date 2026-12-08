@@ -3,13 +3,13 @@ CPU offload tier device pointers on WSL2
 Kind: local
 What: CPU offload tier device pointers on WSL2
 Upstream: none
-Cut-against: 0.34.0 (applied unchanged from the 0.33.0 cut)
+Cut-against: 0.34.0
 Retires-when: stays
 
---- exported from 8989ca6eb (offload-wsl2-devptr); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from 79400c015c (offload-wsl2-devptr); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/v1/kv_offload/cpu/gpu_worker.py b/v1/kv_offload/cpu/gpu_worker.py
-index 0f53177df..b04ee6a53 100644
+index 0f53177df6..b04ee6a53d 100644
 --- a/v1/kv_offload/cpu/gpu_worker.py
 +++ b/v1/kv_offload/cpu/gpu_worker.py
 @@ -13,7 +13,7 @@

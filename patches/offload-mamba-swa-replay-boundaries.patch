@@ -10,13 +10,13 @@ policy remain unchanged.
 Kind: fix
 What: retain SWA history at the earlier Mamba replay boundary under sparse offload
 Upstream: HyperQwen issue #405
-Cut-against: 0.34.0 (applied unchanged from the 0.33.0 cut)
+Cut-against: 0.34.0
 Retires-when: upstream native offload retains every hybrid replay window
 
---- exported from af53cab1c (offload-mamba-swa-replay-boundaries); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from 83a9e33aa3 (offload-mamba-swa-replay-boundaries); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py b/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py
-index 882ab3f39..4d25c2076 100644
+index 882ab3f39c..4d25c20769 100644
 --- a/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py
 +++ b/distributed/kv_transfer/kv_connector/v1/offloading/scheduler.py
 @@ -42,6 +42,7 @@

@@ -45,13 +45,13 @@ Written against vLLM 0.27.1.
 Kind: feature
 What: int8-QK Triton prefill attention for head_dim 256
 Upstream: none
-Cut-against: 0.34.0 (applied unchanged from the 0.33.0 cut)
+Cut-against: 0.34.0
 Retires-when: upstreamed
 
---- exported from 4a83dbea4 (prefill-attn-int8); regenerate with scripts/export-patch.sh, do not edit ---
+--- exported from 04cea69269 (prefill-attn-int8); regenerate with scripts/export-patch.sh, do not edit ---
 
 diff --git a/v1/attention/backends/flash_attn.py b/v1/attention/backends/flash_attn.py
-index c54262672..63f81ab12 100755
+index c54262672a..63f81ab129 100755
 --- a/v1/attention/backends/flash_attn.py
 +++ b/v1/attention/backends/flash_attn.py
 @@ -1434,6 +1434,50 @@
@@ -107,7 +107,7 @@ index c54262672..63f81ab12 100755
              # sequence when max_seqlen_q > 1, leaving most SMs idle.
 diff --git a/v1/attention/backends/prefill_attn_hd256.py b/v1/attention/backends/prefill_attn_hd256.py
 new file mode 100644
-index 000000000..afc8ea9c6
+index 0000000000..afc8ea9c6b
 --- /dev/null
 +++ b/v1/attention/backends/prefill_attn_hd256.py
 @@ -0,0 +1,242 @@
