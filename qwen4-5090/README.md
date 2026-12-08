@@ -20,13 +20,13 @@ driver for CUDA 13 (580 or newer) and Python 3.14.
 
 ```bash
 git clone https://github.com/eres2k/HyperQwen && cd HyperQwen
-bash qwen4/install.sh                # vLLM from the official qwen4 image, then our patches; compiles nothing
-bash qwen4/precompile_topk.sh        # once, ~14 minutes, CPU only; needed for the DFlash2 draft
+bash qwen4-5090/install.sh                # vLLM from the official qwen4 image, then our patches; compiles nothing
+bash qwen4-5090/precompile_topk.sh        # once, ~14 minutes, CPU only; needed for the DFlash2 draft
 
 venv-qwen4/bin/hf download primitive-ai/Qwen4-35B-A3B-NVFP4A16-PLE-NVFP4 --local-dir models/qwen4-nvfp4a16
 venv-qwen4/bin/hf download RadixArk/Qwen4-35B-A3B-Dflash2 --local-dir models/qwen4-dflash2
 
-MODEL=$PWD/models/qwen4-nvfp4a16 SPEC=dflash2 DRAFT_MODEL=$PWD/models/qwen4-dflash2 VISION=1 bash qwen4/start_qwen4.sh
+MODEL=$PWD/models/qwen4-nvfp4a16 SPEC=dflash2 DRAFT_MODEL=$PWD/models/qwen4-dflash2 VISION=1 bash qwen4-5090/start_qwen4.sh
 ```
 
 Ready after about 100 s (the first start builds one more kernel, about a minute): an OpenAI-compatible API on `http://127.0.0.1:18020/v1`, model name `qwen4-35b-a3b`. Without an API key it
@@ -39,7 +39,7 @@ header of `start_qwen4.sh`.
 - **Several users:** each running request reserves about 0.8 GiB of the KV pool however short it is, so the default 3 GiB runs about
   three at once (calculated) and the others wait. More pool, more at once: with 4 GiB and a 64k window the 8-bit build ran four,
   940 instead of 630 tok/s in total.
-- **Measure it yourself:** `python3 qwen4/bench.py` while the server runs (about 2 minutes).
+- **Measure it yourself:** `python3 qwen4-5090/bench.py` while the server runs (about 2 minutes).
 - **Images:** `VISION=1` turns them on, `MM_IMAGES=4` allows four per request instead of one.
 - **Without the draft:** leave out `SPEC` and `DRAFT_MODEL` (and `precompile_topk.sh`). The model's own MTP head drafts then:
   slower for code and maths, faster for short tool calls.
@@ -51,7 +51,7 @@ header of `start_qwen4.sh`.
 
 ## Numbers behind the picture
 
-Fresh install from this repository on 2026-12-05, commands as above, RTX 5090 at 600 W, `qwen4/bench.py`: temperature 0.7, medians.
+Fresh install from this repository on 2026-12-05, commands as above, RTX 5090 at 600 W, `qwen4-5090/bench.py`: temperature 0.7, medians.
 
 | tok/s, one request at a time | maths | code | English chat | German chat |
 |---|---|---|---|---|
@@ -73,11 +73,11 @@ Saves 2 GB. Experts stay NVFP4 with 16-bit activations; attention, `lm_head` and
 no download for it, you build it from the files of the quick start (CPU only, under a minute):
 
 ```bash
-venv-qwen4/bin/python qwen4/build_mx8.py       models/qwen4-nvfp4a16 models/qwen4-mx8
-venv-qwen4/bin/python qwen4/build_draft_mx8.py models/qwen4-dflash2  models/qwen4-dflash2-mx8
+venv-qwen4/bin/python qwen4-5090/build_mx8.py       models/qwen4-nvfp4a16 models/qwen4-mx8
+venv-qwen4/bin/python qwen4-5090/build_draft_mx8.py models/qwen4-dflash2  models/qwen4-dflash2-mx8
 
 MODEL=$PWD/models/qwen4-mx8 SPEC=dflash2 DRAFT_MODEL=$PWD/models/qwen4-dflash2-mx8 VISION=1 \
-EXTRA_ARGS="--kernel-config.linear_backend_per_quant.mxfp8 marlin" bash qwen4/start_qwen4.sh
+EXTRA_ARGS="--kernel-config.linear_backend_per_quant.mxfp8 marlin" bash qwen4-5090/start_qwen4.sh
 ```
 
 Do not leave out `EXTRA_ARGS`: these layers must run on Marlin, the b12x MXFP8 kernel segfaults on the first request.

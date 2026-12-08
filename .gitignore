@@ -24,4 +24,4 @@ fa2/python/**/*.so
 /logs/
 # Qwen4: its own venv, the downloaded vLLM layer and wheel
 venv-qwen4/
-qwen4/.build/
+qwen4-5090/.build/

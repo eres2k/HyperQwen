@@ -1,6 +1,6 @@
 #!/bin/bash
 # Qwen4-35B-A3B (NVFP4) on one 32 GB card. Counterpart of single-user/start_qwen.sh for the
-# Qwen4 architecture, which needs its own vLLM build (venv-qwen4, see qwen4/README.md): the
+# Qwen4 architecture, which needs its own vLLM build (venv-qwen4, see qwen4-5090/README.md): the
 # patched 0.34 series in venv/ does not know qwen4_moe, and its DFlash2 / split-KV verify /
 # head-256 attention patches are for Qwen3.8-27B.
 #
