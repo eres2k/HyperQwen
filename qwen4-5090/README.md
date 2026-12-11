@@ -5,11 +5,6 @@ DFlash2 draft, in 25 GiB of VRAM. One request at a time: 385 tok/s in English ch
 prompt is read in under 3 s. The [BF16-attention build](#the-two-builds) keeps attention at 16 bits: 2 GiB more and about 20 %
 slower.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../docs/media/qwen4-benchmarks-dark.png">
-  <img alt="Benchmarks of Qwen4-35B-A3B on one RTX 5090: writing speed by task, reading long prompts, several requests at once, VRAM" src="../docs/media/qwen4-benchmarks-light.png" width="100%">
-</picture>
-
 **Tested on one machine:** RTX 5090 (32 GB), driver 595.99, Linux, Python 3.14, 64 GB RAM. `b12x` has kernels for Blackwell only
 (RTX 50 series and its workstation cards). Other cards, two cards and a Docker image of this build are untested.
 
@@ -51,7 +46,12 @@ header of `start_qwen4.sh`.
 - **It puts foreign words into other languages.** About 14 % of the German answers have one ("几个" for "einige"). That is the
   model, not this build: [QwenLM/Qwen4#15](https://github.com/QwenLM/Qwen4/issues/15).
 
-## Numbers behind the picture
+## Benchmarks of the two builds
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/media/qwen4-benchmarks-dark.png">
+  <img alt="Benchmarks of Qwen4-35B-A3B on one RTX 5090: writing speed by task, reading long prompts, several requests at once, VRAM" src="../docs/media/qwen4-benchmarks-light.png" width="100%">
+</picture>
 
 Re-run on 2026-12-11 from a fresh clone with the quick start as written (128k window, 3 GiB KV pool): 748 / 650 / 389 / 292 tok/s
 for maths, code, English and German chat, 737 tok/s in total with 4 requests at once (3 side by side), 26.3 GiB of VRAM.

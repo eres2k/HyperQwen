@@ -1,13 +1,26 @@
 # HyperQwen fork: Qwen4-35B-A3B on one RTX 5090
 
-**This fork runs [Qwen4-35B-A3B](qwen4-5090/README.md) on a single RTX 5090 (32 GB)** with vLLM and the patches in
-[`qwen4-5090/`](qwen4-5090/). One request at a time: 385 tok/s in English chat, 650 to 760 in code and maths; a 50,000-token
-prompt is read in under 3 s. 25 GiB of VRAM, 128k context (256k optional), images, tool calls, thinking and DFlash2 drafting.
+**[Qwen4-35B-A3B](qwen4-5090/README.md) on a single RTX 5090 (32 GB), writing code 1.8× faster than vLLM with its MTP draft and 2.4× faster than llama.cpp.**
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/qwen4-benchmarks-dark.png">
-  <img alt="Benchmarks of Qwen4-35B-A3B on one RTX 5090: writing speed by task, reading long prompts, several requests at once, VRAM" src="docs/media/qwen4-benchmarks-light.png" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/qwen4-race-dark.svg">
+  <img alt="Race in real time: 2,000 tokens of brick-breaker code with Qwen4-35B-A3B on one RTX 5090. HyperQwen 2.5 s (797 tok/s), vLLM with the MTP draft 4.6 s (443 tok/s), llama.cpp with the MTP draft 6.1 s (332 tok/s)" src="docs/media/qwen4-race-light.svg" width="100%">
 </picture>
+
+- **Fast:** 650 to 800 tok/s in code and maths, 385 in chat, a 50,000-token prompt read in 2.6 s.
+- **Fits one card:** 25 GiB of VRAM with a 128k context (256k optional), so a 32 GB card has room left.
+- **Complete:** images, tool calls, thinking levels, OpenAI-compatible API.
+- **Nothing to compile:** the installer takes vLLM from the official image and applies the patches in [`qwen4-5090/`](qwen4-5090/).
+
+| One RTX 5090, one request, tok/s (2026-12-11) | game code | maths | code | English chat | 50k-token prompt read in |
+|---|---|---|---|---|---|
+| **HyperQwen** (8-bit build, DFlash2 draft) | **797** | **757** | **648** | **387** | 2.6 s |
+| vLLM, same model with 16-bit attention, MTP draft | 443 | 419 | 388 | 287 | 2.6 s |
+| llama.cpp, Q4_K_M GGUF, MTP draft | 332 | 302 | 309 | 227 | 6.5 s |
+| llama.cpp, Q4_K_M GGUF, DFlash2 draft | 252 | 327 | 236 | 186 | 5.9 s |
+
+Thinking off; game code at temperature 0, the rest at 0.7 with [`bench.py`](qwen4-5090/bench.py). The vLLM row is this repository's install started without
+the DFlash2 draft and the 8-bit build; llama.cpp is master of 2026-12-10 (d317870) with unsloth's UD-Q4_K_M GGUF.
 
 **For Blackwell cards only** (RTX 50 series and its workstation cards): the expert kernels (`b12x`) need sm_120. Tested on one
 machine: RTX 5090, driver 595.99, Linux, Python 3.14, 64 GB RAM. Upstream's `qwen4/` folder further down is a different track, made
