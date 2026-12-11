@@ -42,8 +42,9 @@ header of `start_qwen4.sh`.
   940 instead of 630 tok/s in total.
 - **Measure it yourself:** `python3 qwen4-5090/bench.py` while the server runs (about 2 minutes).
 - **Images:** `VISION=1` turns them on, `MM_IMAGES=4` allows four per request instead of one.
-- **Without the draft:** leave out `SPEC` and `DRAFT_MODEL` (and `precompile_topk.sh`). The model's own MTP head drafts then:
-  slower for code and maths, faster for short tool calls.
+- **Without the DFlash2 draft:** the model's own MTP head drafts instead, slower for code and maths, faster for short tool calls.
+  It needs the BF16-attention download (`MODEL=$PWD/models/qwen4-nvfp4a16`, no `SPEC`, no `DRAFT_MODEL`, no `precompile_topk.sh`):
+  the 8-bit build does not load with the MTP head, and the launcher says so.
 - **Thinking:** `"reasoning_effort"` in the request: `none`, `low`, `medium`, `high` or `max`. Qwen4 itself knows off, low, high and
   xhigh; patch 13 maps the rest.
 - **Keep `MOE_BACKEND` at `b12x`.** `auto` compiles 97 files with nvcc at 7 GB each and ran a 64 GB machine out of RAM.
@@ -51,6 +52,9 @@ header of `start_qwen4.sh`.
   model, not this build: [QwenLM/Qwen4#15](https://github.com/QwenLM/Qwen4/issues/15).
 
 ## Numbers behind the picture
+
+Re-run on 2026-12-11 from a fresh clone with the quick start as written (128k window, 3 GiB KV pool): 748 / 650 / 389 / 292 tok/s
+for maths, code, English and German chat, 737 tok/s in total with 4 requests at once (3 side by side), 26.3 GiB of VRAM.
 
 Fresh install from this repository on 2026-12-05, RTX 5090 at 600 W, `qwen4-5090/bench.py`: temperature 0.7, medians.
 

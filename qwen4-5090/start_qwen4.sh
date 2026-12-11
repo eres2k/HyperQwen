@@ -117,6 +117,11 @@ case "${MXFP8_MARLIN:-1}" in
   0) ;;
   *) echo "start_qwen4: MXFP8_MARLIN=$MXFP8_MARLIN (1 or 0)" >&2; exit 1 ;;
 esac
+# vLLM's MTP head shares the target's output matrix and cannot load it quantized ("no parameter lm_head.weight_scale").
+if [ "${SPEC:-mtp}" = mtp ] && has_mxfp8 "$MODEL"; then
+  echo "start_qwen4: the 8-bit build ($MODEL) does not load with the MTP head. Use SPEC=dflash2 with DRAFT_MODEL, or the BF16-attention download for MTP." >&2
+  exit 1
+fi
 
 if [ "${PREFIX_CACHE:-1}" = 1 ]; then PC_ARGS=(--enable-prefix-caching); else PC_ARGS=(--no-enable-prefix-caching); fi
 qwen_vision_args

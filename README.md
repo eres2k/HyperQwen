@@ -1,50 +1,46 @@
-<div align="center">
+# HyperQwen fork: Qwen4-35B-A3B on one RTX 5090
 
-<h1>HyperQwen</h1>
+**This fork runs [Qwen4-35B-A3B](qwen4-5090/README.md) on a single RTX 5090 (32 GB)** with vLLM and the patches in
+[`qwen4-5090/`](qwen4-5090/). One request at a time: 385 tok/s in English chat, 650 to 760 in code and maths; a 50,000-token
+prompt is read in under 3 s. 25 GiB of VRAM, 128k context (256k optional), images, tool calls, thinking and DFlash2 drafting.
 
-<p><b>Large Qwen models, served fast on the GPUs people actually own.</b></p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/qwen4-benchmarks-dark.png">
+  <img alt="Benchmarks of Qwen4-35B-A3B on one RTX 5090: writing speed by task, reading long prompts, several requests at once, VRAM" src="docs/media/qwen4-benchmarks-light.png" width="100%">
+</picture>
 
-<p>
-<a href="#models">Models</a> · <a href="#install"><b>Install</b></a> ·
-<a href="#hardware">Hardware</a> · <a href="#tools">Tools</a> ·
-<a href="#help">Help</a> · <a href="#support-hyperqwen">Support</a>
-</p>
+**For Blackwell cards only** (RTX 50 series and its workstation cards): the expert kernels (`b12x`) need sm_120. Tested on one
+machine: RTX 5090, driver 595.99, Linux, Python 3.14, 64 GB RAM. Upstream's `qwen4/` folder further down is a different track, made
+for a 24 GB RTX 3090.
 
-<p>
-<a href="https://github.com/syv-ai/HyperQwen/actions/workflows/docker-image.yml"><img alt="docker image" src="https://github.com/syv-ai/HyperQwen/actions/workflows/docker-image.yml/badge.svg"></a>
-<a href="https://github.com/syv-ai/HyperQwen/actions/workflows/patch-integrity.yml"><img alt="patch integrity" src="https://github.com/syv-ai/HyperQwen/actions/workflows/patch-integrity.yml/badge.svg"></a>
-<a href="https://github.com/syv-ai/HyperQwen/pkgs/container/hyperqwen"><img alt="ghcr.io" src="https://img.shields.io/badge/ghcr.io-syv--ai%2Fhyperqwen-2496ED?logo=docker&logoColor=white"></a>
-<a href="https://github.com/vllm-project/vllm"><img alt="vLLM 0.34.0" src="https://img.shields.io/badge/vLLM-0.34.0-5C3EE8"></a>
-<a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/github/license/syv-ai/HyperQwen"></a>
-<a href="https://github.com/syv-ai/HyperQwen/stargazers"><img alt="stars" src="https://img.shields.io/github/stars/syv-ai/HyperQwen?style=flat"></a>
-<a href="https://ko-fi.com/mhenrichsen"><img alt="support on Ko-fi" src="https://img.shields.io/badge/Ko--fi-support%20GPU%20time-FF5E5B?logo=kofi&logoColor=white"></a>
-</p>
+### Quick start
 
-<a href="docs/media/demo.mp4"><img src="docs/media/demo.avif" alt="HyperQwen on one RTX 3090: one request against stock vLLM, replayed from recorded token arrivals, then 64 requests at once" width="100%"></a>
+About 50 GB of disk, 16 GB of free RAM, an NVIDIA driver for CUDA 13 (580 or newer) and Python 3.14.
 
-<sub>One request against stock vLLM, replayed in real time from recorded token arrivals, then 64 at once.
-<a href="docs/media/demo.mp4">1080p60 MP4</a> · <a href="bench/demo">how it is made</a></sub>
+```bash
+git clone https://github.com/eres2k/HyperQwen && cd HyperQwen
+bash qwen4-5090/install.sh                # vLLM from the official qwen4 image, then our patches; compiles nothing
+bash qwen4-5090/precompile_topk.sh        # once, ~14 minutes, CPU only; needed for the DFlash2 draft
 
-</div>
+venv-qwen4/bin/hf download primitive-ai/Qwen4-35B-A3B-NVFP4A16-PLE-NVFP4 --local-dir models/qwen4-nvfp4a16
+venv-qwen4/bin/hf download RadixArk/Qwen4-35B-A3B-Dflash2 --local-dir models/qwen4-dflash2
+venv-qwen4/bin/python qwen4-5090/build_mx8.py       models/qwen4-nvfp4a16 models/qwen4-mx8          # 8-bit build, CPU only
+venv-qwen4/bin/python qwen4-5090/build_draft_mx8.py models/qwen4-dflash2  models/qwen4-dflash2-mx8
 
-**Two Qwen models on one 24 GB consumer GPU, behind an OpenAI-compatible API with key auth.** On an RTX 3090,
-Qwen3.8-27B decodes 127 tok/s for one user and ~1,035 tok/s over 64 requests, with up to 240k tokens of context;
-Qwen4-35B-A3B decodes 230 tok/s for one user on prose (400 to 650 on code and math) and about 2,820 tok/s over 96 requests. Underneath it is vLLM with a patch series and a model-preparation
-pipeline on top.
+MODEL=$PWD/models/qwen4-mx8 SPEC=dflash2 DRAFT_MODEL=$PWD/models/qwen4-dflash2-mx8 VISION=1 bash qwen4-5090/start_qwen4.sh
+```
 
-## About this fork
+An OpenAI-compatible API on `http://127.0.0.1:18020/v1`, model name `qwen4-35b-a3b`. Settings, the two builds, context sizes, several
+users and all numbers: [qwen4-5090/README.md](qwen4-5090/README.md).
 
-This is a personal fork of [syv-ai/HyperQwen](https://github.com/syv-ai/HyperQwen),
-merged with its `main` on 2026-12-09, so the patch series is upstream's own vLLM 0.34.0 port. It runs one
-Qwen3.8-27B + DFlash2 setup on a single RTX 5090 (W4A16 until 2026-11-29, NVFP4 since; see below), and since
-2026-12-04 [Qwen4-35B-A3B](qwen4-5090/README.md) from `qwen4-5090/`. Upstream's `qwen4/` is a separate track,
-for a 24 GB RTX 3090. Everything else in this README describes upstream; the badges,
-Docker image and issues links point there too, and nothing here is built or
-published as an image. What the fork adds on top:
+## Also in this fork: Qwen3.8-27B on the RTX 5090
+
+The fork follows [syv-ai/HyperQwen](https://github.com/syv-ai/HyperQwen)'s `main` (last merged 2026-12-09, so the Qwen3.8
+patch series is upstream's own vLLM 0.34.0 port) and runs one Qwen3.8-27B + DFlash2 setup on a single RTX 5090 (W4A16 until
+2026-11-29, NVFP4 since). Nothing here is built or published as an image. What the fork adds to upstream's Qwen3.8 track:
 
 | Change | What it does | Measured |
 |---|---|---|
-| **[Qwen4-35B-A3B](qwen4-5090/README.md)** (`qwen4-5090/`, own venv, own patches) | Qwen's 35B mixture-of-experts model on one 32 GB card: NVFP4 experts, fp8 KV cache, DFlash2 draft, images, tool calls, 128k context (`CONTEXT=256k` for 256k). The installer takes vLLM's Qwen4 build from the official image and applies 13 patches, nothing is compiled. [Quick start](qwen4-5090/README.md#quick-start) | One RTX 5090, from a fresh install: 27 GiB VRAM, 303 tok/s in English chat, 533–595 in code and maths (8-bit build: 25 GiB, 385, 653–756), 50,000-token prompt in under 3 s, GSM8K 97.3 %. [Benchmarks](qwen4-5090/README.md#numbers-behind-the-picture) |
 | **`MM_IMAGES`** in `launcher_common.sh` | Images per prompt (default 1). At the fixed count of 1, a second image anywhere in the chat history was an HTTP 400. The encoder budget is per token, so a higher count costs no startup VRAM. | — |
 | **sm_120 prefill launch** (`sm120-prefill-attn-tiles`, `VLLM_SM120_PREFILL_TILES`, off by default) | With the fp8 pool the 16 head-256 attention layers run Triton unified attention, and on sm_120 prefill got vLLM's decode-shaped default launch (BLOCK_M 16 = 2 query tokens per program at 6 q heads per KV head, 32-token KV tiles); upstream's tuned launch (`tuned_large_head`) is B200-only. `64,32,4,2` keeps the 32-token KV tile, so the online-softmax order and the output are bit-identical. Only batches with ≥ 192 query tokens take it (below that the larger blocks are slower at 6 q heads per KV head); verify steps and split-KV decode keep their launch. | Kernel (24 q / 4 kv heads, fp8 LBNHC pool, 1,792-token chunk): 3.39 / 9.11 / 23.75 → 1.74 / 4.58 / 11.49 ms at 8k / 20k / 50k context (~90 → ~185 TFLOPS), output sha identical. End to end (fp8 KV, 600 W, exclusive GPU): 50k-token prompt 16.79 → 14.21 s (prefill 3,002 → 3,542 tok/s, level with the bf16 pool on `FLASH_ATTN`), 32k −11 %, 20k −8 %, warm 50k −29 %, decode unchanged |
 | **Embed UVA for a bf16 table** (`qwen3_5-embed-uva-bf16`, `VLLM_EMBED_UVA_BF16=1` together with `EMBED_UVA=1`) | `EMBED_UVA` only moved a quantized (`weight_packed`) embedding to pinned host RAM. A ModelOpt NVFP4 checkpoint keeps `embed_tokens` in bf16 (248,320 × 5,120 = 2.37 GiB), which made it 2.1 GB larger on the card than the W4A16 build. The opt-in moves that table through the same UVA view. | PCIe Gen3 x16: gathers bit-identical; 11 µs per decode step (8 rows), 60 µs at 64 rows, 2.7 ms per 2,048-token prefill chunk (~2 % of NVFP4 prefill); NVFP4 engine 24.8 → 22.2 GiB on the card (W4A16 build: 22.6 GiB) for 2.4 GB of pinned host RAM |
@@ -116,6 +112,49 @@ taken from that build. 4.3 minutes, 10 GB of RAM, no GPU.
 ¹ Same quantization of the base model, not the finetune: speed only. Medians of 2–5 runs per cell; the
 mid/long decode rows average prompts of 8–20k and 32–50k tokens. Aggregate decode varies ±8 % between
 identical runs.
+
+---
+
+<a id="upstream"></a>
+## Upstream HyperQwen
+
+Everything from here on is the README of [syv-ai/HyperQwen](https://github.com/syv-ai/HyperQwen) as merged on 2026-12-09. It
+describes upstream's own tracks, made for 24 GB cards like the RTX 3090; its badges, Docker image and issue links point there.
+
+<div align="center">
+
+<h1>HyperQwen</h1>
+
+<p><b>Large Qwen models, served fast on the GPUs people actually own.</b></p>
+
+<p>
+<a href="#models">Models</a> · <a href="#install"><b>Install</b></a> ·
+<a href="#hardware">Hardware</a> · <a href="#tools">Tools</a> ·
+<a href="#help">Help</a> · <a href="#support-hyperqwen">Support</a>
+</p>
+
+<p>
+<a href="https://github.com/syv-ai/HyperQwen/actions/workflows/docker-image.yml"><img alt="docker image" src="https://github.com/syv-ai/HyperQwen/actions/workflows/docker-image.yml/badge.svg"></a>
+<a href="https://github.com/syv-ai/HyperQwen/actions/workflows/patch-integrity.yml"><img alt="patch integrity" src="https://github.com/syv-ai/HyperQwen/actions/workflows/patch-integrity.yml/badge.svg"></a>
+<a href="https://github.com/syv-ai/HyperQwen/pkgs/container/hyperqwen"><img alt="ghcr.io" src="https://img.shields.io/badge/ghcr.io-syv--ai%2Fhyperqwen-2496ED?logo=docker&logoColor=white"></a>
+<a href="https://github.com/vllm-project/vllm"><img alt="vLLM 0.34.0" src="https://img.shields.io/badge/vLLM-0.34.0-5C3EE8"></a>
+<a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/github/license/syv-ai/HyperQwen"></a>
+<a href="https://github.com/syv-ai/HyperQwen/stargazers"><img alt="stars" src="https://img.shields.io/github/stars/syv-ai/HyperQwen?style=flat"></a>
+<a href="https://ko-fi.com/mhenrichsen"><img alt="support on Ko-fi" src="https://img.shields.io/badge/Ko--fi-support%20GPU%20time-FF5E5B?logo=kofi&logoColor=white"></a>
+</p>
+
+<a href="docs/media/demo.mp4"><img src="docs/media/demo.avif" alt="HyperQwen on one RTX 3090: one request against stock vLLM, replayed from recorded token arrivals, then 64 requests at once" width="100%"></a>
+
+<sub>One request against stock vLLM, replayed in real time from recorded token arrivals, then 64 at once.
+<a href="docs/media/demo.mp4">1080p60 MP4</a> · <a href="bench/demo">how it is made</a></sub>
+
+</div>
+
+**Two Qwen models on one 24 GB consumer GPU, behind an OpenAI-compatible API with key auth.** On an RTX 3090,
+Qwen3.8-27B decodes 127 tok/s for one user and ~1,035 tok/s over 64 requests, with up to 240k tokens of context;
+Qwen4-35B-A3B decodes 230 tok/s for one user on prose (400 to 650 on code and math) and about 2,820 tok/s over 96 requests. Underneath it is vLLM with a patch series and a model-preparation
+pipeline on top.
+
 
 ## Models
 

@@ -8,6 +8,7 @@ Everything that used to be in the main README, in the folder it belongs to.
 
 | | |
 |---|---|
+| **[qwen4-5090/](../qwen4-5090/README.md)** | **This fork:** Qwen4-35B-A3B on one RTX 5090 (32 GB, Blackwell only): quick start, the 8-bit and BF16-attention builds, knobs, benchmarks. |
 | [docs/quickstart.md](quickstart.md) | The Docker path to a running Qwen3.8-27B server, step by step. |
 | [docs/setups.md](setups.md) | Which of the five Qwen3.8-27B setups (A to E) fits, and the numbers behind each. |
 | [batch/](../batch/) · [single-user/](../single-user/) | The two serving modes: full benchmark tables, every env knob, systemd units. |
