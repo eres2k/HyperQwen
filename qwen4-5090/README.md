@@ -1,9 +1,9 @@
 # Qwen4-35B-A3B (NVFP4) on one 32 GB card
 
-Qwen's 35B mixture-of-experts model with NVFP4 experts, an 8-bit KV cache, images, tool calls and the DFlash2 draft, in
-27 GiB of VRAM (25 GiB with the [8-bit build](#the-8-bit-build-mxfp8-attention-output-matrix-and-draft)). One request at a time:
-300 tok/s in English chat, 530 to 600 in code and maths (8-bit build: 385 and 650 to 760); a 50,000-token prompt is read in
-under 3 s.
+Qwen's 35B mixture-of-experts model with NVFP4 experts, 8-bit (MXFP8) attention, an 8-bit KV cache, images, tool calls and the
+DFlash2 draft, in 25 GiB of VRAM. One request at a time: 385 tok/s in English chat, 650 to 760 in code and maths; a 50,000-token
+prompt is read in under 3 s. The [BF16-attention build](#the-two-builds) keeps attention at 16 bits: 2 GiB more and about 20 %
+slower.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/media/qwen4-benchmarks-dark.png">
@@ -25,17 +25,18 @@ bash qwen4-5090/precompile_topk.sh        # once, ~14 minutes, CPU only; needed 
 
 venv-qwen4/bin/hf download primitive-ai/Qwen4-35B-A3B-NVFP4A16-PLE-NVFP4 --local-dir models/qwen4-nvfp4a16
 venv-qwen4/bin/hf download RadixArk/Qwen4-35B-A3B-Dflash2 --local-dir models/qwen4-dflash2
+venv-qwen4/bin/python qwen4-5090/build_mx8.py       models/qwen4-nvfp4a16 models/qwen4-mx8          # 8-bit build, CPU only
+venv-qwen4/bin/python qwen4-5090/build_draft_mx8.py models/qwen4-dflash2  models/qwen4-dflash2-mx8
 
-MODEL=$PWD/models/qwen4-nvfp4a16 SPEC=dflash2 DRAFT_MODEL=$PWD/models/qwen4-dflash2 VISION=1 bash qwen4-5090/start_qwen4.sh
+MODEL=$PWD/models/qwen4-mx8 SPEC=dflash2 DRAFT_MODEL=$PWD/models/qwen4-dflash2-mx8 VISION=1 bash qwen4-5090/start_qwen4.sh
 ```
 
 Ready after about 100 s (the first start builds one more kernel, about a minute): an OpenAI-compatible API on `http://127.0.0.1:18020/v1`, model name `qwen4-35b-a3b`. Without an API key it
 listens on this machine only; `openssl rand -hex 24 > api_key.txt` sets a key and opens it to the network. All knobs are in the
 header of `start_qwen4.sh`.
 
-- **Context: 128k tokens by default, `CONTEXT=256k` for twice that.** The card should be free: the engine needs up to 28 GiB at 128k
-  and 29 GiB at 256k, the 8-bit build 26 and 27 GiB (see [Context length](#context-length)). If other programs need the card too,
-  use the 8-bit build.
+- **Context: 128k tokens by default, `CONTEXT=256k` for twice that.** The card should be free: the engine needs up to 26 GiB at 128k
+  and 27 GiB at 256k, the BF16-attention build 28 and 29 GiB (see [Context length](#context-length)).
 - **Several users:** each running request reserves about 0.8 GiB of the KV pool however short it is, so the default 3 GiB runs about
   three at once (calculated) and the others wait. More pool, more at once: with 4 GiB and a 64k window the 8-bit build ran four,
   940 instead of 630 tok/s in total.
@@ -51,36 +52,36 @@ header of `start_qwen4.sh`.
 
 ## Numbers behind the picture
 
-Fresh install from this repository on 2026-12-05, commands as above, RTX 5090 at 600 W, `qwen4-5090/bench.py`: temperature 0.7, medians.
+Fresh install from this repository on 2026-12-05, RTX 5090 at 600 W, `qwen4-5090/bench.py`: temperature 0.7, medians.
 
 | tok/s, one request at a time | maths | code | English chat | German chat |
 |---|---|---|---|---|
-| standard, thinking off / on | 595 / 649 | 533 / 383 | 303 / 284 | 252 / 240 |
 | 8-bit build, thinking off / on | 756 / 829 | 653 / 476 | 385 / 359 | 289 / 296 |
+| BF16 attention, thinking off / on | 595 / 649 | 533 / 383 | 303 / 284 | 252 / 240 |
 
 | tok/s in total, requests sent at once | 1 | 2 | 4 | 8 | run side by side | highest engine VRAM |
 |---|---|---|---|---|---|---|
-| standard, 2 GiB KV pool | 315 | 513 | 518 | 511 | 2 | 27.1 GiB |
-| 8-bit build, 1.75 GiB | 395 | 615 | 633 | 632 | 2 | 25.1 GiB |
+| 8-bit build, 1.75 GiB KV pool | 395 | 615 | 633 | 632 | 2 | 25.1 GiB |
 | 8-bit build, 4 GiB | 408 | 612 | 940 | 917 | 4 to 5 | 26.8 GiB |
+| BF16 attention, 2 GiB | 315 | 513 | 518 | 511 | 2 | 27.1 GiB |
 
 First token of a new prompt (8-bit build, 2026-12-04): 0.15 s at 2,059 tokens, 0.44 s at 8,221, 1.13 s at 20,526, 1.79 s at 32,748,
 2.76 s at 50,055. The first start took 153 s, later ones about 92 s.
 
-## The 8-bit build (MXFP8 attention, output matrix and draft)
+<a id="the-two-builds"></a>
+## The two builds: 8-bit (default) and BF16 attention
 
-Saves 2 GB. Experts stay NVFP4 with 16-bit activations; attention, `lm_head` and the DFlash2 draft go from BF16 to MXFP8. There is
-no download for it, you build it from the files of the quick start (CPU only, under a minute):
+The quick start runs the 8-bit build. Experts stay NVFP4 with 16-bit activations; attention, `lm_head` and the DFlash2 draft go
+from BF16 to MXFP8. There is no download for it: `build_mx8.py` and `build_draft_mx8.py` make it from the downloaded files (CPU
+only). The experts and the n-gram table are hard links, so both folders must be on one filesystem and the build adds little disk.
+`start_qwen4.sh` sees the MXFP8 layers and runs them on Marlin (`MXFP8_MARLIN=1`, the default): the b12x MXFP8 kernel segfaults
+on the first request.
+
+The BF16-attention build is the download as it is: 2 GiB more VRAM, about 20 % slower, two more of the 104 private tasks right.
 
 ```bash
-venv-qwen4/bin/python qwen4-5090/build_mx8.py       models/qwen4-nvfp4a16 models/qwen4-mx8
-venv-qwen4/bin/python qwen4-5090/build_draft_mx8.py models/qwen4-dflash2  models/qwen4-dflash2-mx8
-
-MODEL=$PWD/models/qwen4-mx8 SPEC=dflash2 DRAFT_MODEL=$PWD/models/qwen4-dflash2-mx8 VISION=1 \
-EXTRA_ARGS="--kernel-config.linear_backend_per_quant.mxfp8 marlin" bash qwen4-5090/start_qwen4.sh
+MODEL=$PWD/models/qwen4-nvfp4a16 SPEC=dflash2 DRAFT_MODEL=$PWD/models/qwen4-dflash2 VISION=1 bash qwen4-5090/start_qwen4.sh
 ```
-
-Do not leave out `EXTRA_ARGS`: these layers must run on Marlin, the b12x MXFP8 kernel segfaults on the first request.
 
 | 2026-12-04, DFlash2, 7 drafts | BF16 attention | 8-bit build |
 |---|---|---|

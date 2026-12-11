@@ -32,6 +32,9 @@
 #                  package, which vLLM only uses when asked. auto picks FlashInfer's CUTLASS kernel
 #                  on sm_120 and compiles it on first use: 97 nvcc runs of 7 GB each, which ran a
 #                  64 GB box out of RAM (see precompile.sh).
+#   MXFP8_MARLIN   1 = run MXFP8 layers on Marlin [1]. Applies when MODEL or the DFlash2 DRAFT_MODEL has MXFP8 layers
+#                  (the 8-bit build): b12x's MXFP8 kernel segfaults on the first request. Adds nothing when
+#                  EXTRA_ARGS already picks a linear_backend_per_quant; 0 leaves the choice to vLLM.
 #   EMBED_UVA      1 = token embedding in pinned host RAM, 0.95 GiB less VRAM [1]
 #   VISION, MM_IMAGES, VISION_OFFLOAD, REQ_METRICS, PREFIX_CACHE, GPU_UTIL, EXTRA_ARGS,
 #   PRINT_ARGV     as in single-user/start_qwen.sh
@@ -103,6 +106,17 @@ esac
 
 MOE_BACKEND=${MOE_BACKEND:-b12x}
 MOE_ARGS=(); [ "$MOE_BACKEND" = auto ] || MOE_ARGS=(--moe-backend "$MOE_BACKEND")
+
+# The 8-bit build (build_mx8.py, build_draft_mx8.py) marks its MXFP8 layers as "mxfp8-quantized" in config.json.
+has_mxfp8() { [ -n "$1" ] && [ -f "$1/config.json" ] && grep -q '"mxfp8-quantized"' "$1/config.json"; }
+case "${MXFP8_MARLIN:-1}" in
+  1) if { has_mxfp8 "$MODEL" || { [ "${SPEC:-mtp}" = dflash2 ] && has_mxfp8 "${DRAFT_MODEL:-}"; }; } \
+        && [[ "${EXTRA_ARGS:-}" != *linear[_-]backend[_-]per[_-]quant* ]]; then
+       EXTRA_ARGS="${EXTRA_ARGS:+$EXTRA_ARGS }--kernel-config.linear_backend_per_quant.mxfp8 marlin"
+     fi ;;
+  0) ;;
+  *) echo "start_qwen4: MXFP8_MARLIN=$MXFP8_MARLIN (1 or 0)" >&2; exit 1 ;;
+esac
 
 if [ "${PREFIX_CACHE:-1}" = 1 ]; then PC_ARGS=(--enable-prefix-caching); else PC_ARGS=(--no-enable-prefix-caching); fi
 qwen_vision_args
